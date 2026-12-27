@@ -5,6 +5,12 @@
   "installCommand": "bun install --frozen-lockfile",
   "buildCommand": "bun run build",
   "outputDirectory": "dist",
+  "redirects": [
+    { "source": "/play/lab", "destination": "/play/", "permanent": true },
+    { "source": "/play/lab/", "destination": "/play/", "permanent": true },
+    { "source": "/play/embed/lab", "destination": "/play/embed/", "permanent": true },
+    { "source": "/play/embed/lab/", "destination": "/play/embed/", "permanent": true }
+  ],
   "rewrites": [{ "source": "/r/:id", "destination": "/api/remix?page=:id" }],
   "headers": [
     { "source": "/(.*)", "headers": [

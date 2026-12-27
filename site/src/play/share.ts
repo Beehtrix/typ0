@@ -60,7 +60,7 @@ async function revision(base: Project) {
 }
 
 export async function shareLink(base: Project, files: Project) {
-  const url = new URL("/play/lab/", location.origin)
+  const url = new URL("/play/", location.origin)
   const changes: Record<string, Patch[]> = {}
   for (const [name, source] of Object.entries(files)) {
     if (base[name] === source) continue
@@ -85,7 +85,7 @@ export async function shareLink(base: Project, files: Project) {
 export function sharedHash() {
   let hash = location.hash
   try {
-    if (!hash && parent.location.pathname === "/play/lab/") hash = parent.location.hash
+    if (!hash && /^\/play\/?$/.test(parent.location.pathname)) hash = parent.location.hash
   } catch {
     // Third-party players cannot inspect the embedding page.
   }
@@ -197,7 +197,7 @@ export async function makeCover(frame: HTMLIFrameElement) {
   const brand = APP_NAME.toUpperCase()
   ctx.fillText(brand, 48, 575)
   ctx.fillStyle = "#fff1e5"
-  ctx.fillText("SONDA", 76 + ctx.measureText(brand).width, 575)
+  ctx.fillText("SONAR", 76 + ctx.measureText(brand).width, 575)
   ctx.font = "23px Mono, monospace"
   ctx.fillStyle = "#ff8b98"
   ctx.textAlign = "right"

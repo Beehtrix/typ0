@@ -7,7 +7,7 @@ type Store = {
   get(id: string): Promise<Uint8Array | null>
 }
 
-const path = (id: string) => "sonda/v1/" + id + ".gz"
+const path = (id: string) => "remixes/v1/" + id + ".gz"
 function storage() {
   const token = process.env.BLOB_READ_WRITE_TOKEN
   const storeId = token?.split("_")[3]
@@ -51,20 +51,20 @@ export const blob: Store = {
 
 function card(origin: string, id: string) {
   const page = origin + "/r/" + id
-  const player = "/play/embed/lab/?remix=" + id
+  const player = "/play/embed/?remix=" + id
   const cover = origin + "/api/remix?cover=" + id
-  const title = "SONDA · Player remix"
+  const title = "Sonar · Player remix"
   const description = "Dive into this version and use the coding agent to make it your own."
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
-<title>${title}</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/play/lab.css">
+<title>${title}</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/play/sonar.css">
 <link rel="canonical" href="${page}"><meta property="og:url" content="${page}">
 <meta property="og:type" content="website"><meta property="og:title" content="${title}">
 <meta property="og:description" content="${description}"><meta property="og:image" content="${cover}">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta name="twitter:card" content="player"><meta name="twitter:site" content="@galfrevn">
 <meta name="twitter:title" content="${title}"><meta name="twitter:description" content="${description}">
-<meta name="twitter:image" content="${cover}"><meta name="twitter:image:alt" content="A frame from this SONDA remix">
+<meta name="twitter:image" content="${cover}"><meta name="twitter:image:alt" content="A frame from this Sonar remix">
 <meta name="twitter:player" content="${origin + player}">
 <meta name="twitter:player:width" content="600"><meta name="twitter:player:height" content="680">
 </head><body><iframe src="${player}" title="Interactive terminal" autofocus></iframe></body></html>`

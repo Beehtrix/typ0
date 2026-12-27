@@ -250,7 +250,7 @@ async function shareGame() {
         displayLink(link)
         cover.hidden = true
         $("remix-note").textContent =
-          "This link contains your latest edits only. It needs the same base version of SONDA."
+          "This link contains your latest edits only. It needs the same base version of Sonar."
       }
     } catch (e) {
       if (!active()) return
@@ -300,7 +300,7 @@ async function offerRemix(encoded: string | null, id: string | null) {
     if (!remix.open || request !== shareRequest) return
     const files = shared.at(-1)
     if (!files) {
-      $("remix-note").textContent = "This link uses a different version of SONDA. Close to play the original."
+      $("remix-note").textContent = "This link uses a different version of Sonar. Close to play the original."
       return
     }
     if (id && linkId.test(id)) {
@@ -516,7 +516,7 @@ function report(reason: unknown) {
 function launch(files: Project, signal?: AbortSignal, resume = snapshot) {
   return new Promise<void>((resolve, reject) => {
     const child = document.createElement("iframe")
-    child.title = "SONDA"
+    child.title = "Sonar"
     if (frame) child.className = "pending"
     child.sandbox.add("allow-scripts")
     child.allow = "autoplay"
@@ -892,8 +892,8 @@ async function start() {
     asset("/fonts/openmono-regular-latin.woff2").then(async (r) => {
       font = await r.arrayBuffer()
     }),
-    ...Object.entries({ water: "agua", breath: "aire", hull: "casco" }).map(async ([name, file]) => {
-      samples[name] = await (await asset("/sonda/" + file + ".mp3")).arrayBuffer()
+    ...["water", "breath", "hull"].map(async (name) => {
+      samples[name] = await (await asset("/sonar/" + name + ".mp3")).arrayBuffer()
     }),
   ])
   await launch(project)

@@ -273,8 +273,8 @@ export function setupAccess() {
   window.addEventListener("message", (event) => {
     if (!attempt?.popup || event.origin !== location.origin || event.source !== attempt.popup) return
     const data = event.data
-    if (data?.type !== "sonda-auth" || data.state !== attempt.state || typeof data.code !== "string") return
-    attempt.popup.postMessage({ type: "sonda-received", state: attempt.state }, location.origin)
+    if (data?.type !== "sonar-auth" || data.state !== attempt.state || typeof data.code !== "string") return
+    attempt.popup.postMessage({ type: "sonar-received", state: attempt.state }, location.origin)
     exchange(data.code)
   })
   const providers = el("providers")

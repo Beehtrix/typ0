@@ -1,59 +1,195 @@
 <!doctype html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Faro de Bruma · %NAME%</title>
-<meta name="description" content="Defiende el faro de tres oleadas. Mueve tu guardia y reescribe las reglas de la isla.">
-<!-- card -->
-<link rel="icon" href="/favicon.svg">
-<link rel="stylesheet" href="/play/game.css">
-</head>
-<body>
-<svg hidden xmlns="http://www.w3.org/2000/svg">
-  <symbol id="volume" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
-  <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m-6 0 6-6"/></symbol>
-  <symbol id="pause" viewBox="0 0 24 24"><path d="M7 5v14M17 5v14" stroke-width="4"/></symbol>
-  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></symbol>
-  <symbol id="restart" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
-  <symbol id="undo-icon" viewBox="0 0 24 24"><path d="M9 5l-6 6 6 6m-6-6h12q6 0 6 8"/></symbol>
-  <symbol id="link" viewBox="0 0 24 24"><path d="M10 7l3-3a5 5 0 0 1 7 7l-3 3m-3 3-3 3a5 5 0 0 1-7-7l3-3m1 9L16 8"/></symbol>
-</svg>
-<main>
-<div id="world">
-  <canvas id="screen" width="1600" height="1008" aria-label="Isla con un faro y tres puestos. Pulsa 1, 2 o 3 para mover la guardia."></canvas>
-  <div id="ports" aria-label="Puestos de guardia"></div>
-</div>
-<header>
-  <div id="health" aria-label="Integridad del faro"><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 22 3 13C-4 5 6-1 12 6 18-1 28 5 21 13Z"/></svg><span id="hp">5 / 5</span></div>
-  <div class="title"><h1>Faro de Bruma</h1><span id="wave">Oleada 1 de 3</span></div>
-  <div class="controls">
-    <button id="audio" aria-label="Activar sonido" title="Activar sonido"><svg><use href="#mute"/></svg></button>
-    <button id="toggle" aria-label="Pausa" title="Pausa"><svg><use href="#pause"/></svg></button>
-    <button id="reset" aria-label="Reiniciar partida" title="Reiniciar partida"><svg><use href="#restart"/></svg></button>
-  </div>
-</header>
-<div id="actions">
-  <div id="hint" aria-live="polite"></div>
-  <button id="launch"></button>
-</div>
-<section>
-  <form>
-    <strong>%NAME%</strong>
-    <label for="prompt">›</label>
-    <input id="prompt" placeholder="Cambia las reglas de la isla…" autocomplete="off" spellcheck="false" maxlength="160" aria-label="Cambia las reglas">
-    <button aria-label="Aplicar cambio" title="Aplicar cambio"><svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
-  </form>
-  <div id="mods">
-    <button data-rule="ice">Congelar mar</button>
-    <button data-rule="fire">Flechas de fuego</button>
-    <button data-rule="night">Anochecer</button>
-    <button id="undo" title="Deshacer" aria-label="Deshacer" disabled><svg><use href="#undo-icon"/></svg></button>
-    <button id="share" title="Copiar enlace con reglas" aria-label="Copiar enlace con reglas"><svg><use href="#link"/></svg></button>
-  </div>
-  <div id="log"><span id="mode">Reglas locales</span><span id="status" role="status"></span></div>
-</section>
-</main>
-<script type="module" src="/play/game.js"></script>
-</body>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content" />
+    <title>%NAME% · Sonar</title>
+    <link rel="icon" href="/favicon.svg" />
+    <link rel="stylesheet" href="/play/sonar.css" />
+  </head>
+  <body>
+    <!-- panel -->
+    <main id="game">
+      <div id="stage">
+        <button id="loading" disabled>Loading dive…</button>
+        <header>
+          <a
+            id="home"
+            href="/"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="%NAME% home"
+            title="Open %NAME% in a new tab"
+            ><strong>%NAME%</strong></a
+          >
+          <h1>Sonar</h1>
+          <button id="file" aria-expanded="false" aria-controls="source" title="Toggle source code">
+            <svg viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10 0 6-6-6-6M14 3l-4 18" /></svg>Code
+          </button>
+          <button id="share" aria-label="Share game" aria-haspopup="dialog" title="Share this game (/share)">
+            <svg viewBox="0 0 24 24">
+              <path d="M9 15l6-6M7 11l-2 2a4.2 4.2 0 0 0 6 6l3-3m3-3 2-2a4.2 4.2 0 0 0-6-6l-3 3" /></svg
+            ><span>Share</span>
+          </button>
+          <button id="connect" type="button" aria-haspopup="dialog">Sign in</button>
+        </header>
+        <section id="terminal" aria-label="Coding agent">
+          <div class="row" id="greeting">
+            <button id="help" title="Open commands"><b>Ø</b> v%VERSION% · Run /help for commands</button>
+            <button id="invite" title="Open the coding agent" aria-keyshortcuts="Tab">
+              <b>Tab</b> Rewrite the game with AI
+            </button>
+            <button id="collapse" aria-label="Close agent" title="Close agent (Esc)">esc</button>
+          </div>
+          <div id="console" hidden>
+            <div id="output" role="log" aria-live="polite"></div>
+          </div>
+          <div id="ask">
+            <button
+              type="button"
+              id="agent"
+              aria-label="Open agent"
+              aria-controls="console"
+              aria-expanded="false"
+              title="Agent (Tab)"
+              aria-keyshortcuts="Tab"
+            >
+              ┃
+            </button>
+            <textarea
+              id="cmd"
+              rows="1"
+              aria-label="Instructions for the agent"
+              enterkeyhint="send"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+            ></textarea>
+            <button type="button" id="send" aria-label="Send to agent" title="Send (Enter)">send</button>
+          </div>
+          <div id="menu" hidden>
+            <div>commands</div>
+            <div id="commands"></div>
+            <span>↑↓ navigate &nbsp;&nbsp; enter use &nbsp;&nbsp; esc close</span>
+          </div>
+          <div class="row" id="mode">
+            <button id="suggestion" type="button" title="Edit this prompt"></button>
+            <button id="model" aria-haspopup="dialog"><span>auto</span> · <span id="model-name"></span></button>
+            <span id="state" role="status"></span>
+            <span id="elapsed"></span>
+            <button id="undo" disabled>/undo</button>
+          </div>
+        </section>
+        <dialog id="remix" aria-labelledby="remix-title">
+          <div class="row">
+            <b>Ø</b>
+            <h2 id="remix-title">/share</h2>
+            <button id="close-remix" aria-label="Close">esc</button>
+          </div>
+          <p id="remix-note"></p>
+          <img id="cover" alt="Preview of the shared dive" hidden />
+          <div id="remix-files"></div>
+          <label id="with-history" hidden
+            ><input id="include-history" type="checkbox" />Include previous code versions</label
+          >
+          <div id="publish-actions" class="row" hidden>
+            <button class="primary" id="publish">Create link</button>
+            <button id="portable">Code-only link</button>
+          </div>
+          <div id="link-row" class="row" hidden>
+            <input id="game-url" aria-label="Game link" readonly />
+            <button class="primary" id="copy-url">Copy link</button>
+          </div>
+          <div id="remix-actions" class="row" hidden>
+            <button class="primary" id="play-remix">Play remix</button>
+            <button id="original">Play original</button>
+          </div>
+          <p id="remix-status" role="status"></p>
+        </dialog>
+        <dialog id="access" aria-labelledby="access-title">
+          <div class="row">
+            <b>Ø</b>
+            <h2 id="access-title">/login</h2>
+            <button id="close-access" aria-label="Close">esc</button>
+          </div>
+          <div id="access-options">
+            <div id="providers" role="group" aria-label="Sign-in options">
+              <button id="vercel-key" autofocus>Vercel AI Gateway <span>API key</span></button>
+              <button id="oauth">OpenRouter <span>Browser ↗</span></button>
+              <button id="router-key">OpenRouter <span>API key</span></button>
+            </div>
+            <div id="with-key" hidden>
+              <label id="key-title" for="ai-key">API key</label>
+              <div class="row">
+                <input type="password" id="ai-key" autocomplete="off" maxlength="512" spellcheck="false" />
+                <button id="check-key" class="primary">connect</button>
+              </div>
+              <button id="back-login">← providers</button>
+            </div>
+            <p>
+              Your provider receives your prompt, recent chat, game state and code. Edits can use credits, including one
+              automatic repair attempt.
+            </p>
+            <details>
+              <summary>Key and spending limits</summary>
+              <p>
+                OpenRouter suggests $1 for one hour. You can change both during sign-in. Keys stay in memory until
+                reload or sign-out. Revoke them with your provider.
+              </p>
+            </details>
+            <div id="login-hint">↑↓ navigate &nbsp; enter select &nbsp; esc close</div>
+          </div>
+          <div id="access-pending" hidden>
+            <p>
+              Approve access on <a id="reopen" target="_blank" rel="noopener noreferrer">OpenRouter ↗</a> and return to
+              the game.
+            </p>
+            <details>
+              <summary>Enter a code manually</summary>
+              <label for="ai-code">One-time code</label>
+              <div class="row">
+                <input id="ai-code" type="password" autocomplete="off" maxlength="2048" spellcheck="false" />
+                <button id="exchange" class="primary">Use code</button>
+              </div>
+            </details>
+            <button id="cancel-access">Cancel sign-in</button>
+          </div>
+          <div id="access-account" hidden>
+            <input
+              id="ai-model"
+              aria-label="Search models or enter a model ID"
+              placeholder="Search models or enter provider/model"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              maxlength="140"
+            />
+            <div id="models" aria-label="Models"></div>
+            <div class="row account-tools">
+              <a id="manage-key" target="_blank" rel="noopener noreferrer">Manage keys ↗</a
+              ><button id="logout">Sign out</button>
+            </div>
+          </div>
+          <p id="access-status" role="alert"></p>
+        </dialog>
+      </div>
+      <section id="source" aria-label="Game source" hidden>
+        <div class="row">
+          <h2>Source</h2>
+          <span id="total"></span>
+          <button id="history" aria-expanded="false" aria-controls="timeline">History</button>
+          <button id="close-source" aria-label="Close code" title="Close code (Esc)">×</button>
+        </div>
+        <div id="timeline" hidden></div>
+        <section id="draft" aria-label="Incoming code" hidden>
+          <div id="draft-name"></div>
+          <pre><del></del><ins></ins></pre>
+        </section>
+        <div id="tabs"></div>
+        <pre id="listing" tabindex="0"></pre>
+      </section>
+    </main>
+    <script type="module" src="/play/sonar.js"></script>
+    <!-- panel -->
+  </body>
 </html>
