@@ -91,9 +91,9 @@ const [head, panel, foot] = (await Bun.file("play.html").text())
 // Point crawlers and embedded players directly at the host served by Vercel.
 const cardSite = SITE.replace(/^https:\/\/(?!www\.)/, "https://www.")
 const url = `${cardSite}/play/`
-const poster = `${cardSite}/sonar.png`
+const poster = `${cardSite}/sonar-og.png`
 const description = "Dive 1,680 meters. Ask the AI agent to rewrite the game while you swim."
-const alt = "A diver scans the dark water as the coding agent edits the relay in dive.js."
+const alt = "Sonar · A diver faces an anglerfish while the AI agent fixes the relay in dive.js."
 const card = `<link rel="canonical" href="${url}">
 <meta name="description" content="${description}">
 <meta property="og:url" content="${url}">
@@ -101,6 +101,9 @@ const card = `<link rel="canonical" href="${url}">
 <meta property="og:title" content="Sonar · ${name}">
 <meta property="og:description" content="${description}">
 <meta property="og:image" content="${poster}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="${alt}">
 <meta name="twitter:card" content="player">
 <meta name="twitter:site" content="@galfrevn">
