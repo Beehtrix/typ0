@@ -213,6 +213,9 @@
   margin:0 0 .4em; font:700 12px/1.6 var(--bs-text); letter-spacing:.08em; text-transform:uppercase; color:#ff5367;
 }
 .footer-links a { color:#ece5e0 }
+.footer-links .play-sonda { display:inline-flex; align-items:center; gap:.7ch; color:#ff5367 }
+.footer-links .play-sonda span { font-size:.8em }
+.footer-links .play-sonda:is(:hover,:focus-visible) { color:#fff3e9 }
 .footer-links .bs-out { color:#888 }
 .footer-links a:is(:hover,:focus-visible), .footer-links a:hover .bs-out { color:#ff5367 }
 @media (max-width:760px) {

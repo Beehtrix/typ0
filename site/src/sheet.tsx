@@ -154,6 +154,7 @@ export function Footer({ name, version }: { name: string; version: string }) {
         <h2>Project</h2>
         <a href={`${REPO}#quick-start`}>Quick start <OutArrow/></a>
         <a href="./ports/">Will it run?</a>
+        <a className="play-sonda" href="/play/lab/"><span aria-hidden="true">▶</span> Play SONDA</a>
         <a href={REPO}>Source code <OutArrow/></a>
         <a href={`${REPO}/releases`}>Releases <OutArrow/></a>
       </nav>

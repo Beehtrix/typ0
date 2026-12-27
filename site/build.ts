@@ -77,3 +77,55 @@ await Bun.write(out + "/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>
   <url><loc>${SITE}/ports/</loc></url>
 </urlset>
 `)
+
+const play = await Bun.build({ entrypoints: ["src/play/game.ts", "src/play/game.css", "src/play/lab.ts", "src/play/lab.css", "src/play/callback.ts"], define: { APP_NAME: JSON.stringify(name) }, outdir: out + "/play", target: "browser", minify: true, external: ["/fonts/*"] })
+if (!play.success) throw new AggregateError(play.logs)
+const game = (await Bun.file("play.html").text()).replaceAll("%NAME%", name)
+// Point crawlers and embedded players directly at the host served by Vercel.
+const cardSite = SITE.replace(/^https:\/\/(?!www\.)/, "https://www.")
+function player(title: string, description: string, path: string, image: string, alt: string) {
+  const url = `${cardSite}/play/${path}`
+  const poster = `${cardSite}/${image}`
+  return `<link rel="canonical" href="${url}">
+<meta property="og:url" content="${url}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${title} · ${name}">
+<meta property="og:description" content="${description}">
+<meta property="og:image" content="${poster}">
+<meta property="og:image:alt" content="${alt}">
+<meta name="twitter:card" content="player">
+<meta name="twitter:site" content="@galfrevn">
+<meta name="twitter:title" content="${title} · ${name}">
+<meta name="twitter:description" content="${description}">
+<meta name="twitter:player" content="${cardSite}/play/embed/${path}">
+<meta name="twitter:player:width" content="600">
+<meta name="twitter:player:height" content="680">
+<meta name="twitter:image" content="${poster}">
+<meta name="twitter:image:alt" content="${alt}">`
+}
+const card = player("Faro de Bruma", "Defiende el faro y cambia las reglas de la isla.", "", "faro.jpg", "El faro y los puestos de guardia de la isla.")
+await Bun.write(out + "/play/index.html", game.replace("<!-- card -->", card))
+await Bun.write(out + "/play/embed/index.html", game.replace("<!-- card -->", ""))
+
+const lab = (await Bun.file("lab.html").text()).replaceAll("%NAME%", name).replaceAll("%VERSION%", data.version)
+const demo = lab.split("<!-- panel -->")
+await Bun.write(out + "/play/embed/lab/index.html", demo[0] + demo[1] + demo[2])
+const signals = player("SONDA", "Dive 1,680 meters. Ask the AI agent to rewrite the game while you swim.", "lab/", "signals.jpg", "A diver scans the dark water as the coding agent edits the relay in dive.js.")
+await Bun.write(out + "/play/lab/index.html", demo[0].replace("</head>", signals + "\n</head>") + '<iframe src="/play/embed/lab/" title="Interactive terminal" autofocus></iframe>' + demo[2])
+
+await Bun.write(out + "/play/auth/index.html", `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Connect · ${name}</title><link rel="stylesheet" href="/play/lab.css"></head><body><main id="callback"></main><script type="module" src="/play/callback.js"></script></body></html>`)
+const ts = new Bun.Transpiler({loader:"ts",target:"browser"})
+const project: Record<string,string> = {}
+for (const src of ["dive","signals","sound","abyss"]) {
+  const code = ts.transformSync(await Bun.file("src/play/"+src+".ts").text())
+  project[(src==="abyss"?"game":src)+".js"] = code.replace(/from "(\.\/\w+)"/g, 'from "$1.js"')
+}
+project["index.html"] = await Bun.file("src/play/abyss.html").text()
+project["game.css"] = await Bun.file("src/play/abyss.css").text()
+await Bun.write(out + "/play/project.json", JSON.stringify(project))
+// Safari treats 'self' as opaque inside the sandbox. Only this fixed loader and local blobs may run.
+const loader = 'import(URL.createObjectURL(new Blob([document.getElementById("boot").textContent],{type:"text/javascript"})))'
+const loaderHash = new Bun.CryptoHasher("sha256").update(loader).digest("base64")
+if (!(await Bun.file("vercel.json").text()).includes(`'sha256-${loaderHash}'`)) throw Error("Sandbox loader does not match CSP")
+const boot = ts.transformSync(await Bun.file("src/play/sandbox.ts").text()).replace(/<\/script/gi, "<\\/script")
+await Bun.write(out + "/play/sandbox/index.html", `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sonda</title></head><body><script id="boot" type="text/plain">${boot}</script><script>${loader}</script></body></html>`)

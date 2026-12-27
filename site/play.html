@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Faro de Bruma · %NAME%</title>
+<meta name="description" content="Defiende el faro de tres oleadas. Mueve tu guardia y reescribe las reglas de la isla.">
+<!-- card -->
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/play/game.css">
+</head>
+<body>
+<svg hidden xmlns="http://www.w3.org/2000/svg">
+  <symbol id="volume" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+  <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m-6 0 6-6"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M7 5v14M17 5v14" stroke-width="4"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></symbol>
+  <symbol id="restart" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
+  <symbol id="undo-icon" viewBox="0 0 24 24"><path d="M9 5l-6 6 6 6m-6-6h12q6 0 6 8"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="M10 7l3-3a5 5 0 0 1 7 7l-3 3m-3 3-3 3a5 5 0 0 1-7-7l3-3m1 9L16 8"/></symbol>
+</svg>
+<main>
+<div id="world">
+  <canvas id="screen" width="1600" height="1008" aria-label="Isla con un faro y tres puestos. Pulsa 1, 2 o 3 para mover la guardia."></canvas>
+  <div id="ports" aria-label="Puestos de guardia"></div>
+</div>
+<header>
+  <div id="health" aria-label="Integridad del faro"><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 22 3 13C-4 5 6-1 12 6 18-1 28 5 21 13Z"/></svg><span id="hp">5 / 5</span></div>
+  <div class="title"><h1>Faro de Bruma</h1><span id="wave">Oleada 1 de 3</span></div>
+  <div class="controls">
+    <button id="audio" aria-label="Activar sonido" title="Activar sonido"><svg><use href="#mute"/></svg></button>
+    <button id="toggle" aria-label="Pausa" title="Pausa"><svg><use href="#pause"/></svg></button>
+    <button id="reset" aria-label="Reiniciar partida" title="Reiniciar partida"><svg><use href="#restart"/></svg></button>
+  </div>
+</header>
+<div id="actions">
+  <div id="hint" aria-live="polite"></div>
+  <button id="launch"></button>
+</div>
+<section>
+  <form>
+    <strong>%NAME%</strong>
+    <label for="prompt">›</label>
+    <input id="prompt" placeholder="Cambia las reglas de la isla…" autocomplete="off" spellcheck="false" maxlength="160" aria-label="Cambia las reglas">
+    <button aria-label="Aplicar cambio" title="Aplicar cambio"><svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+  </form>
+  <div id="mods">
+    <button data-rule="ice">Congelar mar</button>
+    <button data-rule="fire">Flechas de fuego</button>
+    <button data-rule="night">Anochecer</button>
+    <button id="undo" title="Deshacer" aria-label="Deshacer" disabled><svg><use href="#undo-icon"/></svg></button>
+    <button id="share" title="Copiar enlace con reglas" aria-label="Copiar enlace con reglas"><svg><use href="#link"/></svg></button>
+  </div>
+  <div id="log"><span id="mode">Reglas locales</span><span id="status" role="status"></span></div>
+</section>
+</main>
+<script type="module" src="/play/game.js"></script>
+</body>
+</html>
