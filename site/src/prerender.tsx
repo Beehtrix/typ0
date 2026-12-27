@@ -19,7 +19,7 @@ export function report(css: string, cpu: string, runs: number) {
       <title>{title}</title><meta name="description" content={description}/>
       <link rel="canonical" href={url}/><link rel="icon" href="../favicon.svg"/>
       <meta property="og:title" content={title}/><meta property="og:description" content={description}/>
-      <meta property="og:url" content={url}/><meta property="og:image" content={SITE + "/og.png"}/>
+      <meta property="og:url" content={url}/>
       <link rel="stylesheet" href={"../" + css}/>
     </head>
     <body style={{margin: 0}}>
