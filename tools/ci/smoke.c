@@ -731,6 +731,12 @@ static void each(void) {
     check(!strcmp(file("each/done"), "x\nx\nx\nx\nx\nx\nx\nx\nx\nx\n"), "each of 10 lines had its agent", seen);
 }
 
+static void stuck(void) {
+    ask("stuck", "exec \"$TYP0\" ask --mode full 'wait'",
+        CALL("0", "bash", "{\\\"command\\\":\\\"echo before; sleep 60\\\",\\\"timeout_ms\\\":500}") FINISH("tool_calls"), ANSWER, 0, "a command that hangs is stopped at its timeout_ms");
+    check(strstr(last_request, "before\\n[timed out;") != NULL, "the model gets what it printed and that it timed out", results());
+}
+
 static void secrets(void) {
     ask("secrets", "echo 'PASSWORD=from-env' > .env; echo 'PASSWORD=from-code' > code.txt; exec \"$TYP0\" ask --mode full 'search'",
         CALL("0", "grep", "{\\\"pattern\\\":\\\"PASSWORD\\\"}") FINISH("tool_calls"), ANSWER, 0, "a task searches a folder with a .env file");
@@ -1378,7 +1384,7 @@ static const struct {
     {"hostile", hostile},
 #endif
     {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
-    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"secrets", secrets}, {"pr", pull_request},
+    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
     {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
 };

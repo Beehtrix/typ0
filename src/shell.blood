@@ -253,7 +253,7 @@ pub fn finish(move o: Output, command: str, code: i32, why: str) -> app.types.To
     }
     if body.is_empty() { body.push_str("(no output)") }
     let suffix = ""
-    if why == "timed out" { suffix = "[timed out]" }
+    if why == "timed out" { suffix = "[timed out; if it was stuck, not slow, run it next with a short timeout_ms]" }
     else if why == "interrupted" { suffix = "[interrupted by the user]" }
     else if code != 0 {
         let s = std.bytes.Bytes.new()
