@@ -47,7 +47,7 @@ static const char *refusal;    /* the status and the message for each request to
 static const char *wanted_key; /* every other one is refused */
 static int pause_ms; /* between the events of an answer, and before a refusal */
 static char keys_sent[1 << 16]; /* "PATH KEY" of each request with a key */
-static enum { USUAL, PIECES, OLD, FORGETFUL } way; /* how the gateway sends: with the length, in chunks that cut everything, until it closes, or it
+static enum { USUAL, PIECES, OLD, FORGETFUL, SLOW_END } way; /* how the gateway sends: with the length, in chunks that cut everything, until it closes, or it
                                                       closes instead of a second answer on the same connection */
 static const char *binary;
 static char root[] = "/tmp/typ0-smoke.XXXXXX";
@@ -195,7 +195,7 @@ static void *serve(void *arg) {
         if (length) strcpy(last_request, body);
         const char *own = account && !head ? account(path, body, key) : NULL;
         if (own) {
-            fprintf(out, "HTTP/1.1 %.3s X\r\ncontent-length: %zu\r\n\r\n%s", own, strlen(own + 4), own + 4);
+            fprintf(out, "HTTP/1.1 %.3s X\r\ncontent-length: %zu\r\n\r\n%s", own, strlen(own + 4) + (way == SLOW_END), own + 4);
             fflush(out);
             length = 0;
             continue;
@@ -735,6 +735,23 @@ static void stuck(void) {
     ask("stuck", "exec \"$TYP0\" ask --mode full 'wait'",
         CALL("0", "bash", "{\\\"command\\\":\\\"echo before; sleep 60\\\",\\\"timeout_ms\\\":500}") FINISH("tool_calls"), ANSWER, 0, "a command that hangs is stopped at its timeout_ms");
     check(strstr(last_request, "before\\n[timed out;") != NULL, "the model gets what it printed and that it timed out", results());
+}
+
+static const char *search_server(const char *path, const char *body, const char *key) {
+    (void)body, (void)key;
+    if (strcmp(path, "/v4/ai/language-model")) return NULL;
+    return "200 data: {\"type\":\"tool-result\",\"toolCallId\":\"s\",\"toolName\":\"perplexity_search\",\"result\":{\"results\":[{\"title\":\"A page\",\"url\":\"https://example.com/a\",\"snippet\":\"found-it\"}]}}\n\n"
+           "data: {\"type\":\"text-delta\",\"id\":\"t\",\"delta\":\"What the model\"}\n\n";
+}
+
+/* The answer never ends, as with a model that goes on writing about the results. */
+static void web_search(void) {
+    way = SLOW_END;
+    account = search_server;
+    time_t from = time(NULL);
+    ask("search", "exec \"$TYP0\" ask --mode full 'search'", CALL("0", "search_web", "{\\\"query\\\":\\\"a page\\\"}") FINISH("tool_calls"), ANSWER, 0, "a task searches the web");
+    check(strstr(last_request, "found-it") && time(NULL) - from < 10, "the results count as soon as they are in", results());
+    account = NULL;
 }
 
 static void secrets(void) {
@@ -1384,7 +1401,7 @@ static const struct {
     {"hostile", hostile},
 #endif
     {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
-    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"secrets", secrets}, {"pr", pull_request},
+    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
     {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
 };
