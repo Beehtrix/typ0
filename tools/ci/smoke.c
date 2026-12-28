@@ -737,6 +737,12 @@ static void stuck(void) {
     check(strstr(last_request, "before\\n[timed out;") != NULL, "the model gets what it printed and that it timed out", results());
 }
 
+static void left(void) {
+    ask("left", "exec \"$TYP0\" ask --mode full 'serve'",
+        CALL("0", "bash", "{\\\"command\\\":\\\"nohup sleep 60 >/dev/null 2>&1 & echo started\\\"}") FINISH("tool_calls"), ANSWER, 0, "a command leaves something in the background");
+    check(strstr(last_request, "was stopped with it") != NULL, "the model hears that it did not go on", results());
+}
+
 static const char *search_server(const char *path, const char *body, const char *key) {
     (void)body, (void)key;
     if (strcmp(path, "/v4/ai/language-model")) return NULL;
@@ -1401,7 +1407,7 @@ static const struct {
     {"hostile", hostile},
 #endif
     {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
-    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
+    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
     {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
 };

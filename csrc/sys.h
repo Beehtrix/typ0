@@ -90,6 +90,7 @@ void sys_proc_log(const uint8_t *path, size_t len);  // from now on this file ge
 int32_t sys_proc_stop(int32_t pid, uint64_t born);  // SIGTERM to its group, SIGKILL when asked again; 0 ok
 int64_t sys_proc_read(int32_t h, uint8_t *buf, size_t cap);  // >0 bytes, 0 nothing now, -1 end of output
 int32_t sys_proc_exit(int32_t h);   // -1 still running, else exit code (128 + signal when killed)
+int32_t sys_proc_left(int32_t h);   // 1 when the command has ended and something it started still runs
 void sys_proc_kill(int32_t h);      // SIGTERM to the group, SIGKILL after 300 ms, never blocks the caller
 void sys_proc_close(int32_t h);     // frees the slot
 int32_t sys_proc_fds(int32_t *fds, int32_t cap);  // open read ends, used by sys_wait

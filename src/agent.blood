@@ -59,6 +59,7 @@ const SMALL_WINDOW: u64 = 128_000
 const MAX_PARALLEL: u64 = 8
 const PRINTED_BYTES: u64 = 600
 const POLL_SOON_MS: u64 = 50
+const LEFT: str = "\nWhat this command left running in the background was stopped with it. Start it with job, and with detach:true if it must go on after your answer."
 
 @derive(Copy, Eq) priv enum Job { None, Chat, Compact, Window }
 
@@ -2037,6 +2038,7 @@ priv fn agent_poll_procs(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
             j.deadline_ms = std.u64.saturating_add(now, POLL_SOON_MS)
         }
         if (eof || j.timed_out) && code != -1 {
+            let left = app.sys.C.proc_left(h) == 1
             app.sys.C.proc_close(h)
             let why = if j.timed_out { "timed out" } else { "" }
             let kind = j.kind
@@ -2047,6 +2049,7 @@ priv fn agent_poll_procs(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
             let note = app.sandbox.note(kind, offline, r.output, code != 0, a.cwd)
             app.shell.shorten(mut r, j.command, a.session, "bash-${a.step}")
             r.output.push(note)
+            if left { r.output.push(LEFT) }
             r.output.push(agent_mend(mut a, j.look))
             agent_record_result(mut a, slot, mut r, mut out)
         } else {

@@ -234,6 +234,7 @@ export class Runtime {
         return BigInt(n)
       },
       sys_proc_exit: (h: number) => procs.get(h)?.code ?? 0,
+      sys_proc_left: () => 0,
       sys_proc_kill: () => {},
       sys_proc_close: (h: number) => { procs.delete(h) },
 

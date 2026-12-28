@@ -527,6 +527,11 @@ int32_t sys_proc_exit(int32_t h) {
     return s->reaped ? s->status : -1;
 }
 
+int32_t sys_proc_left(int32_t h) {
+    Slot *s = proc_slot(h);
+    return s && s->reaped && !s->killed && proc_group_alive(s->pid);
+}
+
 void sys_proc_kill(int32_t h) {
     Slot *s = proc_slot(h);
     if (!s) return;

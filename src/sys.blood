@@ -58,6 +58,7 @@ pub extern service C {
     fn fence_ready(fence: [u8]) -> i32 = "sys_fence_ready";
     fn proc_read(h: i32, mut out: [u8]) -> i64 = "sys_proc_read";
     fn proc_exit(h: i32) -> i32 = "sys_proc_exit";
+    fn proc_left(h: i32) -> i32 = "sys_proc_left";
     fn proc_kill(h: i32) = "sys_proc_kill";
     fn proc_close(h: i32) = "sys_proc_close";
     fn mcp_spawn(argv: [u8], env: [u8], cwd: [u8]) -> i32 = "sys_mcp_spawn";
