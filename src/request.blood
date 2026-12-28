@@ -7,7 +7,7 @@ namespace app.request
 
 pub struct Options {
     pub model: str
-    /// "", "low", "medium" or "high".
+    /// "", "low", "medium", "high" or "max".
     pub effort: str = ""
     pub max_output: u64 = 0
     /// JSON array text from `app.tools.schemas()`, or "" for none.

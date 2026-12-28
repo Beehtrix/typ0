@@ -66,7 +66,7 @@ priv const HELP: str = r#"usage:
 
 options:
   -m, --model <id>        model to use
-  -e, --effort <level>    low, medium or high
+  -e, --effort <level>    low, medium, high or max
       --mode <mode>       auto, ask or full
       --full-access       same as --mode full
   -c, --continue          continue the last session
@@ -221,7 +221,7 @@ priv fn set(mut a: Args, name: str, value: str, given: bool) -> str {
     else if name == "-r" || name == "--resume" {
         if value == "last" { a.last = true } else if given { a.resume = value.clone() } else { a.pick = true }
     } else if name == "-e" || name == "--effort" {
-        if value != "low" && value != "medium" && value != "high" { return "must be low, medium or high, not $value" }
+        if value != "low" && value != "medium" && value != "high" && value != "max" { return "must be low, medium, high or max, not $value" }
         a.effort = value.clone()
     } else if name == "--mode" {
         a.mode = if value == "auto" { .Some(.Auto) } else if value == "ask" { .Some(.Ask) } else if value == "full" { .Some(.Full) }

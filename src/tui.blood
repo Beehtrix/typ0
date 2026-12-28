@@ -866,14 +866,16 @@ priv fn app_open_effort_menu(mut ui: App) {
         app.menu.Item { name: "low", about: "less thinking", tail: "", value: "low" },
         app.menu.Item { name: "medium", about: "balanced", tail: "", value: "medium" },
         app.menu.Item { name: "high", about: "more thinking", tail: "", value: "high" },
+        app.menu.Item { name: "max", about: "all it can, where the model has it", tail: "", value: "max" },
         app.menu.Item { name: "none", about: "use the model default", tail: "", value: "" },
     ]
-    app_show_menu(mut ui, "effort", move items, "", 4, MENU_EFFORT)
+    app_show_menu(mut ui, "effort", move items, "", 5, MENU_EFFORT)
     let cur = ui.a.cfg.effort
     if cur == "low" { ui.menu.at = 0u64 }
     else if cur == "medium" { ui.menu.at = 1u64 }
     else if cur == "high" { ui.menu.at = 2u64 }
-    else { ui.menu.at = 3u64 }
+    else if cur == "max" { ui.menu.at = 3u64 }
+    else { ui.menu.at = 4u64 }
 }
 
 @inline(never)
@@ -1865,10 +1867,10 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 app_open_effort_menu(mut ui)
             } else if rest == "none" || rest == "off" || rest == "default" {
                 app_set_effort(mut ui, "", now)
-            } else if rest == "low" || rest == "medium" || rest == "high" {
+            } else if rest == "low" || rest == "medium" || rest == "high" || rest == "max" {
                 app_set_effort(mut ui, rest, now)
             } else {
-                app_notice_block(mut ui, "Unknown effort: $rest. Use low, medium or high.", true)
+                app_notice_block(mut ui, "Unknown effort: $rest. Use low, medium, high or max.", true)
             }
         }
         .Mode => {

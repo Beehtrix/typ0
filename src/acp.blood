@@ -742,7 +742,7 @@ priv fn put_options(mut c: Client, x: Session) {
     put(mut c, "]}]")
 }
 
-priv const EFFORTS: [str; 4] = ["default", "low", "medium", "high"]
+priv const EFFORTS: [str; 5] = ["default", "low", "medium", "high", "max"]
 
 priv fn is_effort(value: str) -> bool {
     for level in EFFORTS {
