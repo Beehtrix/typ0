@@ -2065,6 +2065,7 @@ priv fn agent_poll_fetches(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C,
     for j in move jobs {
         let eof = agent_drain(mut a.buf, mut j.net, mut j.body, FETCH_RAW_MAX)
         let status = j.net.status()
+        if j.search && status == 200 && app.websearch.is_done(j.body.view_of()) { eof = true }
         let late = !eof && now >= j.deadline_ms
         if !eof && !late && status >= 0 && (status < 400 || j.search) {
             keep.push(move j)

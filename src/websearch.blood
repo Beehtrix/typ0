@@ -68,6 +68,20 @@ pub fn result(args: str, status: i32, body: [u8]) -> app.types.ToolResult {
     make_result(false, error_message(status, body), lab)
 }
 
+/// Whether the results are in: the rest is what the model writes about them, which nobody reads and which costs time and money.
+pub fn is_done(body: [u8]) -> bool {
+    let n = body.len()
+    let from: u64 = 0
+    loop {
+        let at = std.bytes.find(body, from, n, b"\"type\":\"tool-result\"")
+        if at >= n { return false }
+        let end = std.bytes.find(body, at, n, b"\n")
+        if end >= n { return false }
+        if std.bytes.find(body, at, end, b"\"preliminary\":true") >= end { return true }
+        from = end
+    }
+}
+
 pub fn schema() -> str {
     r#"{"type":"function","function":{"name":"search_web","description":"Search the web.","parameters":{"type":"object","properties":{"query":{"type":"string"},"max":{"type":"integer"},"domains":{"type":"array","items":{"type":"string"}},"recent":{"type":"string","enum":["day","week","month","year"]}},"required":["query"]}}}"#
 }
