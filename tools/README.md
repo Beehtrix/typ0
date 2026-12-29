@@ -72,7 +72,7 @@ Cross-build on macOS or Linux with Blood and LLVM 23. The [native workflow](../.
 
 ### Installation
 
-Check the release's `SHA256SUMS` before using an installer. If the matching asset is missing, build from source. For v0.2.5, run `sh tools/install.sh` in Termux or `.\tools\install.ps1` in PowerShell from a checkout. Both installers select the architecture, verify the executable and install under the current user's `.local/bin`. Rerun the installer to update.
+Check the release's `SHA256SUMS` before using an installer. If the matching asset is missing, build from source. For v0.2.6, run `sh tools/install.sh` in Termux or `.\tools\install.ps1` in PowerShell from a checkout. Both installers select the architecture, verify the executable and install under the current user's `.local/bin`. Rerun the installer to update.
 
 Android uses Termux libcurl and cannot enforce the Linux command sandbox. On Windows the terminal and `ask` share one PE and use asynchronous WinHTTP. Press F8 to allow a tool once or Esc to decline. Shell commands use `cmd.exe` and run as your account by default. The optional [AppContainer launcher](windows/sandbox.ps1) requires a dedicated local NTFS checkout. It applies to command processes. The agent's own file and network tools remain outside that container.
 
