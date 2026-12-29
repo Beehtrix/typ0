@@ -156,6 +156,12 @@ pub fn Jobs.owes(j: Jobs) -> bool {
     false
 }
 
+/// Whether it runs and has printed nothing since the last look.
+pub fn Jobs.is_quiet(j: Jobs, id: u64) -> bool {
+    for job in j.jobs { if job.handle >= 0 && job.id == id { return job.total <= job.read_at } }
+    false
+}
+
 pub fn Jobs.runs(j: Jobs, id: u64) -> bool {
     for job in j.jobs { if job.handle >= 0 && job.id == id { return true } }
     false

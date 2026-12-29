@@ -11,7 +11,7 @@ priv const TAIL_CAP: u64 = 1024 * 1024
 priv const HEADS: [u64; 3] = [3 * 1024, 12 * 1024, 16 * 1024]
 priv const TAILS: [u64; 3] = [6 * 1024, 28 * 1024, 0]
 
-/// `own`: the model set the time, and the command ends with it. Without one it goes on as a job.
+/// `own`: the model set a time so short that it guards against a command that hangs, and the command ends with it. Others go on as jobs.
 pub struct Spec { pub command: str, pub timeout_ms: u64, pub own: bool = false }
 
 /// None when `command` is missing.
@@ -45,7 +45,7 @@ pub fn parse(args: str) -> Option<Spec> {
     if !has_cmd { return .None }
     let ms = timeout ?? DEFAULT_TIMEOUT_MS + stated_ms(cmd)
     if ms > MAX_TIMEOUT_MS { ms = MAX_TIMEOUT_MS }
-    .Some(Spec { command: cmd, timeout_ms: ms, own: has_timeout })
+    .Some(Spec { command: cmd, timeout_ms: ms, own: has_timeout && ms < 60_000 })
 }
 
 /// The longest time that the command itself gives to `timeout` or `sleep`, when that is more than usual.
@@ -289,7 +289,7 @@ pub fn finish(move o: Output, command: str, code: i32, why: str) -> app.types.To
     }
     if body.is_empty() { body.push_str("(no output)") }
     let suffix = ""
-    if why.starts_with("timed out") { suffix = "[$why. If it was slow, run it without timeout_ms: then it goes on as a job]" }
+    if why.starts_with("timed out") { suffix = "[$why. If it was slow, run it without timeout_ms]" }
     else if why == "interrupted" { suffix = "[interrupted by the user]" }
     else if code != 0 {
         let s = std.bytes.Bytes.new()

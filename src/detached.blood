@@ -56,6 +56,11 @@ pub fn running(cwd: str, session: str) -> Vec<Job> needs { app.sys.C, std.sys.Fs
     out
 }
 
+pub fn runs(id: u64) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let .Some(job) = load("${app.home.path("jobs")}/${id.saturating_sub(FIRST_ID)}.json") else { return false }
+    app.sys.C.proc_born(job.pid) == job.born
+}
+
 /// `read` and `stop` for such a job of this folder. None when the id is not one.
 pub fn call(action: str, id: u64, cwd: str) -> Option<app.types.ToolResult> needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let .Some(job) = load("${app.home.path("jobs")}/${id.saturating_sub(FIRST_ID)}.json") else { return .None }

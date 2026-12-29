@@ -87,6 +87,8 @@ const PRINTED_BYTES: u64 = 600
 const POLL_SOON_MS: u64 = 50
 /// How long a command holds back a prompt of the user.
 const MOVE_MS: u64 = 10_000
+/// How long a look at a job waits when there is nothing new.
+const QUIET_MS: u64 = 10_000
 const LEFT: str = "\nWhat this command left running in the background was stopped with it. Start it with job, and with detach:true if it must go on after your answer."
 
 /// How servers say that a conversation is too long.
@@ -614,6 +616,7 @@ pub fn Agent.timeout_ms(a: Agent) -> i32 needs { app.sys.C } {
     if a.has_retry { next = a.retry_deadline }
     for j in a.proc_jobs { next = std.num.min(next, if j.eof || j.timed_out { std.num.min(j.deadline_ms, now + POLL_SOON_MS) } else { j.deadline_ms }) }
     for f in a.fetch_jobs { next = std.num.min(next, if f.net.has_failed() { now } else { f.deadline_ms }) }
+    if a.wait_pos >= 0 { next = std.num.min(next, now + 500) }
     if a.jobs.count() > 0 || a.prep.busy() { next = std.num.min(next, now + POLL_SOON_MS) }
     let left: i64 = if next == std.u64.MAX { -1 } else { std.num.min(std.u64.saturating_sub(next, now), 2_000_000_000).to_i64() }
     if a.mcp_pos >= 0 && a.hub.len() > 0 { left = agent_sooner(left, app.mcp.Hub.timeout_ms(a.hub[0], now)) }
@@ -2100,9 +2103,12 @@ priv fn agent_poll_tools(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
 }
 
 /// Starts to wait when the call reads a job that runs and gives it time to end.
-priv fn agent_waits(mut a: Agent, pos: u64, call: app.types.ToolCall) -> bool needs { app.sys.C } {
-    let ms = if call.name == "job" && app.json.text_at(call.args, "action") == .Some("read") { app.json.num_at(call.args, "wait_ms") ?? 0 } else { 0 }
-    if ms == 0 || !a.jobs.runs(app.json.num_at(call.args, "id") ?? 0) { return false }
+priv fn agent_waits(mut a: Agent, pos: u64, call: app.types.ToolCall) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if call.name != "job" || app.json.text_at(call.args, "action") != .Some("read") { return false }
+    let id = app.json.num_at(call.args, "id") ?? 0
+    // Who asks again and again gets the next answer a little later.
+    let ms = app.json.num_at(call.args, "wait_ms") ?? (if a.jobs.is_quiet(id) { QUIET_MS } else { 0 })
+    if ms == 0 || !(a.jobs.runs(id) || app.detached.runs(id)) { return false }
     a.wait_pos = pos.to_i64()
     a.wait_until = app.sys.C.now_ms() + std.num.min(ms, 3_600_000)
     true
@@ -2114,11 +2120,12 @@ priv fn agent_poll_wait(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, st
     let _ = a.poll_jobs()
     let pos = a.wait_pos.to_u64()
     let args = a.calls[pos].args.clone()
-    let runs = a.jobs.runs(app.json.num_at(args, "id") ?? 0)
+    let id = app.json.num_at(args, "id") ?? 0
+    let runs = a.jobs.runs(id) || app.detached.runs(id)
     if runs && a.job_notes.is_empty() && a.queued.is_empty() && app.sys.C.now_ms() < a.wait_until { return }
     a.wait_pos = -1
     let r = app.types.ToolResult { ok: true, output: "", act: .Run, label: "Waited for a job" }
-    if runs { r.output = a.jobs.call(args).output } else if a.job_notes.is_empty() { r.output = "The user stopped this job." }
+    if app.detached.call("read", id, a.cwd) is .Some(d) { r = d } else if runs { r.output = a.jobs.call(args).output } else if a.job_notes.is_empty() { r.output = "The user stopped this job." }
     a.jobs.news = false
     for note in std.mem.take(mut a.job_notes) { r.output.push("${if r.output.is_empty() { "" } else { "\n" }}$note") }
     agent_record_result(mut a, pos, mut r, mut out)
@@ -2166,7 +2173,7 @@ priv fn agent_begin_bash(mut a: Agent, call: app.types.ToolCall, slot: u64, para
         started_ms: now,
         limit_ms: timeout,
         parallel: parallel,
-        moves: !spec.own,
+        moves: !spec.own && a.calls[slot].id != CHECK,
         kind: p.kind,
         offline: a.cfg.sandbox == .Offline,
         named: named,
