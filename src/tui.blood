@@ -2813,7 +2813,7 @@ priv fn app_fill_detail(mut ui: App) {
     let results = if !ui.job_log.is_empty() { ui.job_log } else if ui.turn_results.is_empty() { ui.last_results } else { ui.turn_results }
     let cols = ui.scr.cols
     // Who reads the end goes on doing so.
-    let ends = ui.detail_top + ui.scr.rows.saturating_sub(2) >= ui.detail_rows.len()
+    let ends = std.u64.saturating_add(ui.detail_top, ui.scr.rows.saturating_sub(2)) >= ui.detail_rows.len()
     let rows: Vec<str> = if ui.has_approval { app.permit.Panel.rows(ui.panel, cols) } else { [] }
     if !ui.has_approval {
         let thoughts = if ui.job_log.is_empty() { ui.a.thoughts() } else { [] }
