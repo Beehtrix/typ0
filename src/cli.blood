@@ -80,6 +80,7 @@ options of ask:
       --json              print one JSON object with the answer, tool calls, files, usage and cost
       --json-stream       print events as JSON lines while it works; the last line is that object
       --schema <file>     the answer must be JSON that fits this JSON Schema
+      --check <command>   done when this succeeds; when it fails, the model reads its output and goes on
       --max-steps <n>     stop after n requests to the model
       --max-cost <usd>    stop once this much is spent, like 0.10
       --max-time <time>   stop after this time, like 90s, 10m or 1h
@@ -111,7 +112,7 @@ priv const NAMES: [str; 42] = [
 priv const RESUME: u64 = 17
 priv const VALUES: u64 = 19
 /// Which commands know the option: 'k' ask, 'f' each and race, 'b' both, 'c' commit, 'p' pr, 'l' login, ' ' the others too.
-priv const KNOWN_BY: str = "          kkbffpf         cpllkkbbfffffff "
+priv const KNOWN_BY: str = "          kkbffpf         cpllkkbbbffffff "
 
 priv const COMMANDS: [str; 13] = ["ask", "each", "race", "commit", "pr", "login", "models", "sessions", "acp", "upgrade", "doctor", "help", "version"]
 

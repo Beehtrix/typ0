@@ -778,11 +778,13 @@ int32_t sys_wire_tick(void) {
             if (w->held) next = now;
             continue;
         }
-        if (w->stage == DIALING && now >= w->pace && next_address(w) >= 0) {
+        uint64_t at = w->due;
+        if (w->stage == DIALING) {
             dial(w);
             if (w->stage != DIALING) { next = now; continue; }
+            // On a busy machine a host can refuse without an event, so this looks once a second.
+            at = next_address(w) >= 0 && w->pace < now + 1000 ? w->pace : now + 1000;
         }
-        uint64_t at = w->stage == DIALING && w->pace < w->due && next_address(w) >= 0 ? w->pace : w->due;
         if (at < next) next = at;
     }
     if (next == UINT64_MAX) return -1;

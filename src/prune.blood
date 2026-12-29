@@ -75,7 +75,8 @@ priv fn is_pruned(t: str) -> bool {
 
 @overflow(wrap)
 @inline(never)
-priv fn marker(kind: u8, name: str, args: str, size: u64) -> str {
+priv fn marker(kind: u8, name: str, args: str, text: str) -> str {
+    let size = text.len()
     let s = std.bytes.Bytes.with_capacity(160)
     s.push_str("[older output of `")
     s.push_str(name)
@@ -101,7 +102,14 @@ priv fn marker(kind: u8, name: str, args: str, size: u64) -> str {
     s.push_u64(size / 1024)
     s.push_byte('.')
     s.push_byte('0' + (size % 1024 * 10 / 1024).to_u8())
-    s.push_str(" KB; run it again if you need it]")
+    // `app.shell.shorten` has saved the whole of a long one.
+    let from = text.find("output is in /") ?? text.find("not all, is in /") ?? size
+    let end = text.find_from(", grep or read it there]", from) ?? from
+    if end > from {
+        s.push_str(" KB; the ")
+        s.push_str(text[from..end])
+        s.push_byte(']')
+    } else { s.push_str(" KB; run it again if you need it]") }
     s.into_str_lossy()
 }
 
@@ -146,9 +154,12 @@ priv fn add_action(mut plan: Vec<Action>, msg: u64, old_len: u64, move value: st
     gain
 }
 
+/// Steps until a token that is gone has paid for one that has to be read again without the cache.
+pub fn payback(model: str) -> u64 { if model.contains("deepseek") { 40 } else if model.contains("claude") { 12 } else { 4 } }
+
 /// `cold`: the server has forgotten the conversation, so nothing is lost by a change in the middle.
 @overflow(wrap)
-pub fn run(mut msgs: Vec<app.types.Msg>, context: u64, cold: bool) -> u64 {
+pub fn run(mut msgs: Vec<app.types.Msg>, context: u64, cold: bool, payback: u64) -> u64 {
     let calls: Vec<Call> = Vec.new<Call>()
     let steps: u64 = 0
     for i in 0..msgs.len() {
@@ -224,7 +235,7 @@ pub fn run(mut msgs: Vec<app.types.Msg>, context: u64, cold: bool) -> u64 {
         }
         if action == 1 {
             let cc = msgs[c.msg].calls[c.idx]
-            let row = marker(c.kind, cc.name, cc.args, text.len())
+            let row = marker(c.kind, cc.name, cc.args, text)
             saved += add_action(mut plan, c.result, text.len(), move row)
         } else if action == 2 {
             if failed_trim(text) is .Some(row) {
@@ -238,7 +249,8 @@ pub fn run(mut msgs: Vec<app.types.Msg>, context: u64, cold: bool) -> u64 {
     let first = plan[0].msg
     for act in plan { first = std.num.min(first, act.msg) }
     for i in first..msgs.len() { behind += app.compact.msg_cost(msgs[i]) }
-    let pays = saved > SHARE_TOKENS && saved * 2 > behind
+    // A task that has taken many steps takes about as many more.
+    let pays = saved > SHARE_TOKENS && saved * 2 > behind && saved * steps > behind.saturating_sub(saved) * payback
     let full = context > 0 && app.compact.estimate(msgs) * 10 > context * 7
     if !(pays || full || (cold && saved > COLD_TOKENS)) { return 0 }
     for act in move plan {

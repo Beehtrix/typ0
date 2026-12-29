@@ -521,11 +521,11 @@ ___blood_drop_t_231548f91aca3932e4b562bc193b4f94
 ___blood_drop_t_2b5de25968576d0697b1d7bb60f3d8c8
 ___blood_drop_t_2d1e988b269755dedc92908b53f1cb59
 ___blood_drop_t_2eceee37bf3b92d3d48f5ff2086102f5
+___blood_drop_t_309cb4e3daa0a64c7ce55532cf266454
 ___blood_drop_t_30c889c857508f088d1bca866f87413a
 ___blood_drop_t_37379c39bb17fd6b102d095ff93f2138
 ___blood_drop_t_393fbc4722db5e212b51ce4eb9015e70
 ___blood_drop_t_3d1085a10ab1dd2783d063ea82bcc534
-___blood_drop_t_4011434df525fc5b848bc485c6c80184
 ___blood_drop_t_40918267e0401b6aba9adb58347feafa
 ___blood_drop_t_425c87a73e6b4b608595b2aba3b791b1
 ___blood_drop_t_4b81114a1ba0d22af6c9561091fc4ec4
@@ -664,6 +664,8 @@ _typ0_own_Buf_9336d26cd0a55a8cf9981418d496f6ce
 _typ0_own_Buf_eb948204c23a1842caf9227371b65699
 _typ0_own_Buf_fa7ce7a7928b92d996625dcfc720bbe3
 _waitpid
+app.acp.date
+app.acp.two
 app.activity.activity_extra
 app.activity.branch
 app.activity.count_text
@@ -725,6 +727,7 @@ app.agent.agent_stop_at_limit
 app.agent.agent_take_text
 app.agent.agent_with_follow_ups
 app.ask.Run.count_turn
+app.ask.Run.fails
 app.ask.Run.report
 app.ask.Run.review
 app.ask.Run.speak

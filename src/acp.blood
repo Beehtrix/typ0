@@ -526,7 +526,7 @@ priv fn number(digits: str) -> Option<u64> { app.json.number_span(digits, 0, dig
 
 /// The time in UTC as RFC 3339 has it, with a fraction only when there is one. (std's own costs 400 bytes more.)
 @overflow(wrap)
-priv fn date(ms: u64) -> str {
+pub fn date(ms: u64) -> str {
     // Years begin in March here, so that a leap day is the last one, and days count from March of the year 0.
     let days = ms / 86_400_000 + 719_468
     let day = days % 146_097

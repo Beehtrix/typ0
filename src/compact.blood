@@ -107,6 +107,17 @@ priv fn users_own(msgs: Vec<app.types.Msg>, to: u64, room: u64) -> Vec<bool> {
 
 priv fn is_users(m: app.types.Msg) -> bool { m.role == .User && !m.text.starts_with("The earlier conversation was compacted.") && !app.session.is_note(m.text) }
 
+/// The conversation as text, to look things up in after a summary.
+pub fn log(msgs: Vec<app.types.Msg>) -> str {
+    let out = ""
+    for m in msgs {
+        if m.role == .System { continue }
+        out.push("\n## ${match m.role { .User => "user", .Tool => "result", _ => "assistant" }}\n${m.text}\n")
+        for c in m.calls { out.push("${c.name} ${c.args}\n") }
+    }
+    out
+}
+
 /// The conversation after a summary: system message, the user's own words, summary, and the latest messages that still fit.
 /// Never separates a tool result from its call.
 pub fn apply(move msgs: Vec<app.types.Msg>, summary: str, context: u64) -> Vec<app.types.Msg> {

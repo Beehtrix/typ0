@@ -770,6 +770,13 @@ static void habits(void) {
     check(strstr(last_request, "cut your reply inside one more call") != NULL, "the model hears of the call that was cut", results());
 }
 
+/* The user's check decides whether the work is done. */
+static void own_check(void) {
+    ask("own-check", "exec \"$TYP0\" ask --mode full --check 'echo looked; test -f done' 'work'",
+        CALL("0", "bash", "{\\\"command\\\":\\\"[ -f half ] && touch done; touch half\\\"}") FINISH("tool_calls"), ANSWER, 1, "the model has to go on after a check that fails");
+    check(strstr(last_request, "The check failed.") && strstr(last_request, "looked\\n[exit code 1]"), "it gets what the check printed", last_request);
+}
+
 /* It ends while the call waits. */
 static void job_wait(void) {
     ask("job-wait", "exec \"$TYP0\" ask --mode full 'wait'",
@@ -1467,7 +1474,7 @@ static const struct {
     {"hostile", hostile},
 #endif
     {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
-    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
+    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
     {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
 };

@@ -798,7 +798,7 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
         let idle = if a.last_req_ms > 0 && now > a.last_req_ms { now - a.last_req_ms } else { 0 }
         let context = a.context
         let cold = idle > CACHE_MS[if a.cfg.model.starts_with("anthropic/") { 0 } else { 1 }]
-        a.last_input = std.u64.saturating_sub(a.last_input, app.prune.run(mut a.msgs, context, cold))
+        a.last_input = std.u64.saturating_sub(a.last_input, app.prune.run(mut a.msgs, context, cold, app.prune.payback(a.cfg.model)))
         if app.images.any(a.msgs) {
             app.images.forget(mut a.msgs, a.last_req_ms == 0 || cold || a.sent_model != a.cfg.model)
             if a.prep.start(mut a.msgs, mut a.eyes, a.cfg) { return "" }
@@ -810,7 +810,7 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
     let route = app.providers.route(a.cfg, a.cfg.model)
     if route.base != a.route.base || route.model != a.route.model {
         a.bare = false
-        a.echo = route.name == "deepseek"
+        a.echo = route.name == "deepseek" || route.base.contains("z.ai/")
     }
     if a.refused == 1 {
         a.refused = 2
@@ -1866,6 +1866,8 @@ priv fn agent_handle_compact_eof(mut a: Agent, mut out: Vec<Event>) needs { app.
         summary.push("\n\n(This summary is not complete. The files show what is done.)")
     }
     let old = std.mem.take(mut a.msgs)
+    let kept = app.spill.save(if a.session.is_empty() { a.undo.log.session } else { a.session }, "conversation", app.compact.log(old))
+    if !kept.is_empty() { summary.push("\n\n(All that was said and printed before is in $kept. When a detail is missing here, grep it there instead of guessing.)") }
     a.msgs = app.compact.apply(move old, summary, a.context)
     app.images.forget(mut a.msgs, true)
     // The cache is void now anyway, and the rules that joined later may be gone.

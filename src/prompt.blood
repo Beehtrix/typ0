@@ -115,7 +115,7 @@ How to answer:
 
 /// Instructions, then AGENTS.md files (~/.typ0, then from the repository root down to `cwd`), then the environment.
 @overflow(wrap)
-pub fn system(cwd: str, model: str) -> str needs { std.sys.Fs, std.sys.Env } {
+pub fn system(cwd: str, model: str) -> str needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let dir = normalize_path(cwd)
     let dirs = context_dirs(dir)
     let root = dirs[0].clone()
@@ -262,8 +262,10 @@ priv fn shell_name() -> str needs { std.sys.Env } {
 
 @overflow(wrap)
 priv fn append_environment(mut out: std.bytes.Bytes, dir: str, root: str, model: str)
-needs { std.sys.Fs, std.sys.Env } {
-    out.push_str("# Environment\n\n")
+needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    out.push_str("# Environment\n\n- Date: ")
+    out.push_str(app.acp.date(app.sys.C.unix_ms())[0..10])
+    out.push_byte('\n')
     out.push_str("- Folder: ")
     out.push_str(dir)
     out.push_str("\n- Git branch: ")

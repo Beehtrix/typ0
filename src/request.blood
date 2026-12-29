@@ -61,6 +61,8 @@ pub fn body(mut out: std.bytes.Bytes, msgs: [app.types.Msg], o: Options) needs {
         app.json.quote(mut out, o.effort)
         if !flat { out.push_byte('}') }
     }
+    // Z.ai drops the thoughts of earlier steps otherwise.
+    if o.echo && o.dialect != .Bare && o.model.starts_with("glm-") { out.push_str(",\"thinking\":{\"type\":\"enabled\",\"clear_thinking\":false}") }
     if o.max_output > 0 {
         out.push_str(",\"max_tokens\":")
         out.push_u64(o.max_output)
