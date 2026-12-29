@@ -102,7 +102,7 @@ static void check(int ok, const char *what, const char *detail) {
             running[i].pid = 0;
         }
     }
-    fprintf(stderr, "FAIL: %s\n%s; the end of what there was:\n%s\n", what, ending, detail + (length > 2000 ? length - 2000 : 0));
+    fprintf(stderr, "FAIL: %s\n%s; the end of what there was:\n%s\n", what, ending, detail + (length > 8000 ? length - 8000 : 0));
     failures++;
     longjmp(next_case, 1);
 }

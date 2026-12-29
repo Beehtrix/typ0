@@ -32,7 +32,6 @@ priv struct Run {
     value: str = ""
     repairs: u64 = 0
     reviewed: bool = false
-    reminded: bool = false
     steps: u64 = 0
     tries: u64 = 0
     warned: bool = false
@@ -180,6 +179,8 @@ priv fn Run.step(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env,
             .CallDone(done) => x.tool_done(done),
             .NeedApproval(_) => x.agent.refuse(NOT_APPROVED, ""),
             .Question(_) => x.agent.question_done(app.types.ToolResult { ok: false, output: "No person can answer ask_user here. Decide what to do yourself and continue.", act: .Other, label: "No user to ask" }),
+            // What it said was not the answer.
+            .StepEnd => { x.text.clear() }
             .TurnEnd => { ended = true }
             .Failed(why) => {
                 x.code = match x.agent.limit { .None => FAILED, .Steps => MAX_STEPS, .Cost => MAX_COST }
@@ -190,13 +191,7 @@ priv fn Run.step(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env,
         }
     }
     x.speak(mut spoken)
-    if !ended { return true }
-    if !x.reminded && x.code == 0 && x.agent.max_steps > x.agent.step && x.agent.jobs.owes() {
-        x.reminded = true
-        x.again("A command that you started still runs as a job, and it ends with your answer. Wait for it with job read and wait_ms if you need what it does. Then give your final answer again, complete.")
-        return true
-    }
-    if x.review() { return true }
+    if !ended || x.review() { return true }
     x.code == 0 && !x.schema.is_empty() && x.repair()
 }
 

@@ -1357,6 +1357,8 @@ priv fn app_replace_agent(mut ui: App, sid: str, move msgs: Vec<app.types.Msg>) 
     next.context = ui.a.context
     ui.stuck = false
     app.agent.Agent.move_jobs_to(mut ui.a, mut next)
+    next.jobs.forget()
+    next.check = ui.a.check.clone()
     ui.a.stop_all()
     next.told = std.mem.take(mut ui.a.told)
     ui.a.undo.log.close()

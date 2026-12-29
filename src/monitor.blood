@@ -148,6 +148,8 @@ pub fn Jobs.forget(mut j: Jobs) {
     for k in 0..MAX_JOBS { j.jobs[k].awaited = false }
 }
 
+pub fn Jobs.has_room(j: Jobs) -> bool { j.count() < MAX_JOBS }
+
 /// Whether a command that went on after its time still runs.
 pub fn Jobs.owes(j: Jobs) -> bool {
     for job in j.jobs { if job.awaited { return true } }

@@ -114,6 +114,7 @@ priv struct ProcJob {
     pub handle: i32 = -1
     pub command: str = ""
     pub deadline_ms: u64 = 0
+    started_ms: u64 = 0
     limit_ms: u64 = 0
     pub parallel: bool = true
     pub timed_out: bool = false
@@ -186,6 +187,8 @@ pub struct Agent {
     /// A command of the user that has to succeed before a turn ends, and how often it has failed.
     pub check: str = ""
     checks: u64 = 0
+    /// It has heard that a command still runs.
+    reminded: bool = false
     /// False keeps the conversation out of ~/.typ0.
     pub save: bool = true
 
@@ -297,6 +300,8 @@ pub struct Agent {
     unedited: Vec<str> = []
     last_input: u64 = 0
     squeezes: u64 = 0
+    /// The file with the conversation as it was before the summary.
+    log: str = ""
     last_req_ms: u64 = 0
     hub: Vec<app.mcp.Hub> = []
     mcp_pos: i64 = -1
@@ -334,8 +339,7 @@ pub fn Agent.submit(mut a: Agent, prompt: str) needs { app.sys.C, std.sys.Fs, st
     if a.phase != .Idle {
         a.queued.push(prompt.clone())
         // The model hears of it soon, and the command goes on.
-        let now = app.sys.C.now_ms()
-        for j in mut a.proc_jobs { if j.moves { j.deadline_ms = std.num.min(j.deadline_ms, std.num.max(now, j.deadline_ms - j.limit_ms + MOVE_MS)) } }
+        for j in mut a.proc_jobs { if j.moves && a.jobs.has_room() { j.deadline_ms = std.num.min(j.deadline_ms, j.started_ms + MOVE_MS) } }
         return
     }
     agent_prepare_turn(mut a)
@@ -646,6 +650,8 @@ priv fn agent_prepare_turn(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.
     a.started_ms = app.sys.C.now_ms()
     a.fails.clear()
     a.checks = 0
+    a.reminded = false
+    a.dropped = false
     a.seen_calls.clear()
     a.stale = 0
     a.warned = false
@@ -779,6 +785,7 @@ priv fn agent_begin_job(mut a: Agent, job: Job, after: AfterCompact) needs { app
     if job == .Compact {
         a.after_compact = after
         // After a refusal nobody knows the limit, only that this was above it.
+        a.log = app.spill.save(if a.session.is_empty() { a.undo.log.session } else { a.session }, "conversation", app.compact.log(a.msgs))
         let room = if after == .RetryStep || a.context == 0 { app.compact.estimate(a.msgs) / 2 } else { a.context / 10 * 9 }
         app.compact.squeeze(mut a.msgs, room)
         a.squeezes = 0
@@ -1772,6 +1779,19 @@ priv fn agent_handle_chat_eof(mut a: Agent, mut out: Vec<Event>) needs { app.sys
     if a.calls.len() == 0 {
         agent_save_new(mut a)
         agent_reset_attempt(mut a)
+        // Where a user watches, the end of the job wakes the model.
+        let told = a.jobs.news && !a.job_notes.is_empty()
+        if !a.hold_queue && (told || (a.jobs.owes() && !a.reminded)) {
+            if !told {
+                a.reminded = true
+                a.msgs.push(app.types.Msg { role: .User, text: "Background job update: A command that you started still runs as a job, and it ends with your answer. If you need what it does, wait for it with job read and wait_ms. Then give your final answer again, complete." })
+            }
+            agent_flush_job_notes(mut a)
+            agent_save_new(mut a)
+            out.push(.StepEnd)
+            if !agent_stop_at_limit(mut a, mut out) { agent_next_step(mut a) }
+            return
+        }
         if !a.check.is_empty() && (a.single || a.results.any({ r => r.act is .Write | .Edit | .Run })) {
             let args = std.bytes.Bytes.new()
             args.push_str("{\"timeout_ms\":3600000,\"command\":")
@@ -1923,8 +1943,7 @@ priv fn agent_handle_compact_eof(mut a: Agent, mut out: Vec<Event>) needs { app.
         summary.push("\n\n(This summary is not complete. The files show what is done.)")
     }
     let old = std.mem.take(mut a.msgs)
-    let kept = app.spill.save(if a.session.is_empty() { a.undo.log.session } else { a.session }, "conversation", app.compact.log(old))
-    if !kept.is_empty() { summary.push("\n\n(All that was said and printed before is in $kept. When a detail is missing here, grep it there instead of guessing.)") }
+    if !a.log.is_empty() { summary.push("\n\n(All that was said and printed before is in ${a.log}. When a detail is missing here, grep it there instead of guessing.)") }
     a.msgs = app.compact.apply(move old, summary, a.context)
     app.images.forget(mut a.msgs, true)
     // The cache is void now anyway, and the rules that joined later may be gone.
@@ -2068,7 +2087,7 @@ priv fn agent_poll_tools(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
 
 /// Starts to wait when the call reads a job that runs and gives it time to end.
 priv fn agent_waits(mut a: Agent, pos: u64, call: app.types.ToolCall) -> bool needs { app.sys.C } {
-    let ms = if call.name == "job" { app.json.num_at(call.args, "wait_ms") ?? 0 } else { 0 }
+    let ms = if call.name == "job" && app.json.text_at(call.args, "action") == .Some("read") { app.json.num_at(call.args, "wait_ms") ?? 0 } else { 0 }
     if ms == 0 || !a.jobs.runs(app.json.num_at(call.args, "id") ?? 0) { return false }
     a.wait_pos = pos.to_i64()
     a.wait_until = app.sys.C.now_ms() + std.num.min(ms, 3_600_000)
@@ -2079,11 +2098,13 @@ priv fn agent_waits(mut a: Agent, pos: u64, call: app.types.ToolCall) -> bool ne
 priv fn agent_poll_wait(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     if a.wait_pos < 0 { return }
     let _ = a.poll_jobs()
-    if a.job_notes.is_empty() && a.queued.is_empty() && app.sys.C.now_ms() < a.wait_until { return }
-    let pos = std.mem.replace(mut a.wait_pos, -1).to_u64()
+    let pos = a.wait_pos.to_u64()
     let args = a.calls[pos].args.clone()
+    let runs = a.jobs.runs(app.json.num_at(args, "id") ?? 0)
+    if runs && a.job_notes.is_empty() && a.queued.is_empty() && app.sys.C.now_ms() < a.wait_until { return }
+    a.wait_pos = -1
     let r = app.types.ToolResult { ok: true, output: "", act: .Run, label: "Waited for a job" }
-    if a.jobs.runs(app.json.num_at(args, "id") ?? 0) { r.output = a.jobs.call(args).output }
+    if runs { r.output = a.jobs.call(args).output } else if a.job_notes.is_empty() { r.output = "The user stopped this job." }
     a.jobs.news = false
     for note in std.mem.take(mut a.job_notes) { r.output.push("${if r.output.is_empty() { "" } else { "\n" }}$note") }
     agent_record_result(mut a, pos, mut r, mut out)
@@ -2128,6 +2149,7 @@ priv fn agent_begin_bash(mut a: Agent, call: app.types.ToolCall, slot: u64, para
         handle: h,
         command: spec.command,
         deadline_ms: std.u64.saturating_add(now, timeout),
+        started_ms: now,
         limit_ms: timeout,
         parallel: parallel,
         moves: !spec.own,
