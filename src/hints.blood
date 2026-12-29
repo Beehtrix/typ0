@@ -20,7 +20,8 @@ needs { std.sys.Fs, std.sys.Env } {
     if n == "grep" { return h_grep(result, base, seen) }
     if n == "bash" || n == "shell" {
         if result.ok { return "" }
-        return h_bash(result.output, base, seen)
+        let gone = h_gone(result.output, base)
+        return if gone.is_empty() { h_bash(result.output, base, seen) } else { gone }
     }
     if n == "glob" { return h_pick(call.args, result, base, seen, false) }
     if n == "list" { return h_pick(call.args, result, base, seen, true) }
@@ -333,6 +334,16 @@ priv fn h_first(text: [u8], from: [u64; 6], to: [u64; 6], count: u64, path: [u8]
     let k: u64 = 0
     while k < count && !std.bytes.eq(text[from[k]..to[k]], path) { k += 1 }
     k
+}
+
+/// Where the file is that a command did not find, when another folder of the workspace has it.
+priv fn h_gone(output: str, base: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let end = output.find(": No such file or directory") ?? return ""
+    let from = output[0..end].rfind(" ") ?? return ""
+    let path: str = output[from + 1..end].trim()
+    let says = app.files.missing_message(path, base)
+    if path.is_empty() || !says.contains("?") { return "" }
+    "$HHEAD$says The command ran in $base."
 }
 
 @overflow(wrap)

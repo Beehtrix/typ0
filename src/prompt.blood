@@ -1,94 +1,6 @@
 /// The system prompt.
 namespace app.prompt
 
-@overflow(wrap)
-priv fn join_path(base: str, child: str) -> str {
-    let out = std.text.with_capacity(base.len() + child.len() + 1u64)
-    out.push(base)
-    if base.len() > 0u64 && base.byte(base.len() - 1u64) != '/' { out.push_byte('/') }
-    out.push(child)
-    out
-}
-
-@overflow(wrap)
-priv fn cut_at(s: str, at: u64) -> u64 {
-    let n = s.len()
-    if at >= n { return n }
-    let i = at
-    while i > 0u64 && (s.byte(i) & 0xC0u8) == 0x80u8 { i -= 1u64 }
-    i
-}
-
-@overflow(wrap)
-priv fn parent_path(p: str) -> Option<str> {
-    if p.is_empty() { return .None }
-    let e = p.len()
-    while e > 0 && p.byte(e - 1) == '/' { e -= 1 }
-    if e == 0 { return .None }
-    let s = e
-    let found = false
-    while s > 0 {
-        s -= 1
-        if p.byte(s) == '/' { found = true; break }
-    }
-    if !found { return .Some("") }
-    let limit = s
-    while limit > 0 && p.byte(limit - 1) == '/' { limit -= 1 }
-    if limit == 0 {
-        if p.byte(0) == '/' { return .Some("/") }
-        return .Some("")
-    }
-    .Some(p[0..limit].clone())
-}
-
-@overflow(wrap)
-priv fn normalize_path(p: str) -> str {
-    let n = p.len()
-    if n == 0 { return "." }
-    let abs = p.byte(0) == '/'
-    let out = std.bytes.Bytes.with_capacity(n)
-    let i: u64 = 0
-    while i < n {
-        while i < n && p.byte(i) == '/' { i += 1 }
-        if i >= n { break }
-        let start = i
-        while i < n && p.byte(i) != '/' { i += 1 }
-        let seg: view str = p[start..i]
-        if seg == "." { continue }
-        if seg == ".." {
-            if abs {
-                if out.len() > 1 {
-                    let o = out.view_of()
-                    let k = o.len()
-                    while k > 0 && o[k - 1] != '/' { k -= 1 }
-                    let cut = if k > 1 { k - 1 } else { 1 }
-                    out.truncate(cut)
-                }
-            } else if out.is_empty() {
-                out.push_str("..")
-            } else {
-                let o = out.view_of()
-                let k = o.len()
-                while k > 0 && o[k - 1] != '/' { k -= 1 }
-                if o.len() - k == 2 && o[k] == '.' && o[k + 1] == '.' {
-                    out.push_str("/..")
-                } else {
-                    out.truncate(if k > 0 { k - 1 } else { 0 })
-                }
-            }
-            continue
-        }
-        if out.is_empty() {
-            if abs { out.push_byte('/') }
-        } else if out.byte(out.len() - 1) != '/' {
-            out.push_byte('/')
-        }
-        out.push_str(seg)
-    }
-    if out.is_empty() { return if abs { "/" } else { "." } }
-    out.to_str() ?? "."
-}
-
 const MAX_FILE_BYTES: u64 = 32 * 1024
 
 const INSTRUCTIONS: str = r"You are a coding agent running in the user's terminal. You work in one folder, the current workspace, and use the tools provided to inspect and change it.
@@ -116,7 +28,7 @@ How to answer:
 /// Instructions, then AGENTS.md files (~/.typ0, then from the repository root down to `cwd`), then the environment.
 @overflow(wrap)
 pub fn system(cwd: str, model: str) -> str needs { app.sys.C, std.sys.Fs, std.sys.Env } {
-    let dir = normalize_path(cwd)
+    let dir = std.path.normalize(cwd)
     let dirs = context_dirs(dir)
     let root = dirs[0].clone()
     let out = std.bytes.Bytes.with_capacity(4096)
@@ -146,8 +58,8 @@ pub fn context_dirs(cwd: str) -> Vec<str> needs { std.sys.Fs } {
     let found = false
     loop (dir: str = cwd.clone()) {
         dirs.push(dir.clone())
-        if std.sys.Fs.exists(join_path(dir, ".git")) ?? false { found = true; break }
-        let parent = parent_path(dir) ?? ""
+        if std.sys.Fs.exists(std.path.join(dir, ".git")) ?? false { found = true; break }
+        let parent = std.path.parent(dir) ?? ""
         if parent.is_empty() || parent == dir { break }
         continue(parent)
     }
@@ -160,17 +72,17 @@ pub fn context_dirs(cwd: str) -> Vec<str> needs { std.sys.Fs } {
 priv fn append_home_rules(mut out: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? (std.sys.Env.var("USERPROFILE") ?? "")
     if home.is_empty() { return }
-    let path = join_path(join_path(home, ".typ0"), "AGENTS.md")
+    let path = std.path.join(std.path.join(home, ".typ0"), "AGENTS.md")
     append_rules_file(mut out, path)
 }
 
 @overflow(wrap)
 priv fn append_dir_rules(mut out: std.bytes.Bytes, dir: str) needs { std.sys.Fs } {
-    let agents = join_path(dir, "AGENTS.md")
+    let agents = std.path.join(dir, "AGENTS.md")
     if std.sys.Fs.exists(agents) ?? false {
         append_rules_file(mut out, agents)
     } else {
-        append_rules_file(mut out, join_path(dir, "CLAUDE.md"))
+        append_rules_file(mut out, std.path.join(dir, "CLAUDE.md"))
     }
 }
 
@@ -193,7 +105,7 @@ priv fn append_rules_file(mut out: std.bytes.Bytes, path: str) needs { std.sys.F
     let text = read_rules(path)
     if std.text.trim_view(text).is_empty() { return }
     let body: view str = if text.len() > MAX_FILE_BYTES {
-        text[0..cut_at(text, MAX_FILE_BYTES)]
+        text[0..text.floor_char_boundary(MAX_FILE_BYTES)]
     } else {
         text
     }
@@ -205,43 +117,17 @@ priv fn append_rules_file(mut out: std.bytes.Bytes, path: str) needs { std.sys.F
     out.push_str("\n")
 }
 
-@overflow(wrap)
 priv fn git_branch(root: str) -> str needs { std.sys.Fs } {
-    let dot_git = join_path(root, ".git")
-    if !(std.sys.Fs.exists(dot_git) ?? false) { return "none" }
-    let direct = std.sys.Fs.read_text(join_path(dot_git, "HEAD")) ?? ""
-    if !direct.is_empty() { return branch_from_head(direct) }
-    let pointer = std.sys.Fs.read_text(dot_git) ?? ""
-    let trimmed = std.text.trim_view(pointer)
-    if trimmed.len() < 7u64 || !trimmed.starts_with("gitdir:") { return "none" }
-    let raw = std.text.trim_view(trimmed[7..])
-    if raw.is_empty() { return "none" }
-    let raw_owned = raw.to_owned()
-    let git_dir = if raw_owned.starts_with("/") {
-        normalize_path(raw_owned)
-    } else {
-        normalize_path(join_path(root, raw_owned))
+    let git = "$root/.git"
+    // In a worktree it is a file that names the folder.
+    let pointer = std.sys.Fs.read_text(git) ?? ""
+    if pointer.starts_with("gitdir:") {
+        let to = pointer[7..].trim()
+        git = if to.starts_with("/") { to } else { std.path.normalize("$root/$to") }
     }
-    let head = std.sys.Fs.read_text(join_path(git_dir, "HEAD")) ?? ""
-    if head.is_empty() { "none" } else { branch_from_head(head) }
-}
-
-@overflow(wrap)
-priv fn branch_from_head(head: str) -> str {
-    let text = std.text.trim_view(head)
-    if text.is_empty() { return "none" }
-    if text.starts_with("ref: refs/heads/") {
-        let tail = std.text.trim_view(text[16..])
-        if tail.is_empty() { return "none" }
-        return tail.to_owned()
-    }
-    if text.starts_with("ref: ") {
-        let tail = std.text.trim_view(text[5..])
-        if tail.is_empty() { return "none" }
-        return tail.to_owned()
-    }
-    let short: view str = text[0..cut_at(text, 12u64)]
-    "detached at $short"
+    let head = (std.sys.Fs.read_text("$git/HEAD") ?? "").trim()
+    if head.is_empty() { "none" } else if head.starts_with("ref: refs/heads/") { head[16..].clone() } else if head.starts_with("ref: ") { head[5..].clone() }
+        else { "detached at ${head[0..head.floor_char_boundary(12)]}" }
 }
 
 @overflow(wrap)
@@ -274,10 +160,26 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     out.push_str(os_name())
     out.push_str("\n- Shell: ")
     out.push_str(shell_name())
+    push_programs(mut out)
     out.push_str("\n- Model: ")
     out.push_str(model)
     out.push_str("\n")
     append_files(mut out, dir)
+}
+
+/// What a model likes to use, but not every system has.
+priv const PROGRAMS: [str; 18] = ["git", "python3", "python", "pip3", "uv", "node", "npm", "bun", "go", "cargo", "gcc", "make", "cmake", "java", "docker", "rg", "jq", "file"]
+
+/// Says which programs are there and which are not: it saves the model a look, or a step that fails.
+@inline(never)
+priv fn push_programs(mut out: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Env } {
+    let dirs = (std.sys.Env.var("PATH") ?? "").split(":")
+    let missing = ""
+    out.push_str("\n- Installed:")
+    for name in PROGRAMS {
+        if dirs.any({ dir => !dir.is_empty() && (std.sys.Fs.exists("$dir/$name") ?? false) }) { out.push_str(" $name") } else { missing.push(" $name") }
+    }
+    if !missing.is_empty() { out.push_str("; not installed:$missing") }
 }
 
 const LISTED_FILES: u64 = 60

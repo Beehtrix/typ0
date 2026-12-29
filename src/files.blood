@@ -593,7 +593,7 @@ priv fn real_target(path: str, cwd: str) -> Result<str, str> needs {
 }
 
 /// Says that the file is not there, and names up to three files of the workspace that may be meant.
-priv fn missing_message(rel: str, cwd: str) -> str needs { std.sys.Fs } {
+pub fn missing_message(rel: str, cwd: str) -> str needs { std.sys.Fs } {
     let leaf = std.text.ascii_lower_str(std.path.file_name(rel) ?? "")
     let files = app.search.index(cwd, SEARCHED_FILES)
     let out = "File not found: $rel"

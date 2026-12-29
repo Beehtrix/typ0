@@ -905,11 +905,9 @@ app.permit.targ
 app.permit.under_workspace
 app.permit.word_risky
 app.prompt.append_rules_file
-app.prompt.branch_from_head
 app.prompt.context_dirs
 app.prompt.git_branch
-app.prompt.join_path
-app.prompt.normalize_path
+app.prompt.push_programs
 app.prompt.read_rules
 app.prompt.system
 app.prompts.add

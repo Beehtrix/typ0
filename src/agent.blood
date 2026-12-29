@@ -48,8 +48,9 @@ const MAX_BAD: u64 = 3
 const MAX_CUTS: u64 = 8
 /// Replies in a row that were nothing but thoughts up to the output limit. Each may cost as much as the whole task.
 const MAX_THINKING: u64 = 3
-/// The same call may fail so often until the model hears about it; once more ends the turn.
+/// The same call may fail so often until the model hears about it, and so often until the turn ends.
 const SAME_FAILURES: u64 = 3
+const LAST_FAILURE: u64 = 10
 /// Steps in a row that brought nothing new: after so many the model hears about it, and after so many the turn ends.
 const STALE_NOTE: u64 = 5
 const STALE_END: u64 = 30
@@ -1282,9 +1283,9 @@ priv fn agent_note_failure(mut a: Agent, call: app.types.ToolCall, mut r: app.ty
     }
     if count == 1 {
         a.fails.push(Failure { key: key, step: step })
-    } else if count == SAME_FAILURES {
+    } else if count >= SAME_FAILURES && count < LAST_FAILURE {
         r.output.push("\n\nNote: this exact call has now failed the same way $count times. Do not send it again: try another way, or say what is in the way.")
-    } else if count > SAME_FAILURES {
+    } else if count >= LAST_FAILURE {
         let doing = app.tools.doing(call).replace("\n", " ")
         a.stuck = "Stopped: the model repeats a call that fails each time: ${app.width.fit(doing, 100)}"
     }
