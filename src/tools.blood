@@ -85,8 +85,6 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     if name == "skill" {
         return app.skills.load(call.args, cwd)
     }
-    let stray = app.files.strayed(call.args, cwd)
-    if !stray.is_empty() { return app.types.ToolResult { ok: false, output: stray, act: .Other, label: "No such folder" } }
     let args = u.allowed(call.args)
     if name == "read" {
         app.files.read(args, cwd, mut u)

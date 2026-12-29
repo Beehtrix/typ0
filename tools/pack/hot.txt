@@ -303,7 +303,6 @@ ___blood_drop_t_efad39cfa472cdec80aaaac3c7b96fec
 ___memcpy_chk
 _add_address
 _add_number
-_alive
 _blood$std.Vec.clear_25334b0309c031f049f59953eecd2ca8db9ac007377724a7a8$4c35bddba3a4963796f4e8d85106d590
 _blood$std.Vec.clear_ebc65b1cd45fafaaec4a723a562e7ccb11794a376350b240bb$0340674ef7297ca4b35540a460970d24
 _blood$std.Vec.contains_b482f8c0af3236c7f5172ba327bf59b6a7656d6c9dccfab$3588f7a97ad9eef835c058609657828e
@@ -585,6 +584,7 @@ ___blood_retain_t_Buf_31e30702c2cbd3cd23751aa80e0ac2e7
 ___blood_retain_t_d02681618f5dd02a6baa6e6ad5f3289e
 ___blood_retain_t_efad39cfa472cdec80aaaac3c7b96fec
 _access
+_alive
 _atexit
 _blood$std.Vec.append_move_2ed1e889b2342b5a3382bddc30fda1ffe96b70a941dd$7122ff1ca768a38bdcd33d0223cf8ac3
 _blood$std.Vec.clear_130cb85fcff908429c39b1095ea91694197b8a908770b915a2$c3ffd9b58df95deabd89a19b44f66d7e
@@ -783,8 +783,8 @@ app.files.display_path
 app.files.has_bom
 app.files.inside
 app.files.like_before
+app.files.meant
 app.files.resolve
-app.files.strayed
 app.files.sum_of
 app.files.text_of
 app.highlight.clean
