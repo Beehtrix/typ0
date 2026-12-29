@@ -61,7 +61,7 @@ const SEEN_CALLS: u64 = 64
 const MUTE_MS: u64 = 1_200_000
 const SMALLER: str = "Your last reply reached the output limit inside a tool call, so nothing of it ran. Send the call again in smaller parts: write a file in several steps."
 const THOUGHT: str = "Your reply was cut off while you were still thinking, so nothing was done. Do not think it all through again: take the best you have so far, make a tool call now, and work out the rest in small steps with code that you run."
-const REPEATED: str = "Your last reply was cut off, because it only repeated the same few words. Nothing of it counts. Go on with the task, or give your whole answer again."
+const REPEATED: str = "Your last reply was cut off, because it only repeated the same few words. Go on with the task, or give your whole answer again."
 /// So many bytes at the end of a reply that are one short piece again and again: models get out of less by themselves, and never out of more.
 const LOOP: u64 = 4096
 const LOOK_EVERY: u64 = 16_384
@@ -1823,7 +1823,7 @@ priv fn agent_handle_chat_eof(mut a: Agent, mut out: Vec<Event>) needs { app.sys
         if !a.hold_queue && (told || (a.jobs.owes() && !a.reminded)) {
             if !told {
                 a.reminded = true
-                a.msgs.push(app.types.Msg { role: .User, text: "Background job update: A command that you started still runs as a job, and it ends with your answer. If you need what it does, wait for it with job read and wait_ms. Then give your final answer again, complete." })
+                a.msgs.push(app.types.Msg { role: .User, text: "Background job update: a command still runs, and your answer ends it. If you need it, wait with job read and wait_ms. Then give your whole answer again." })
             }
             agent_flush_job_notes(mut a)
             agent_save_new(mut a)
@@ -1961,7 +1961,7 @@ priv fn agent_handle_compact_eof(mut a: Agent, mut out: Vec<Event>) needs { app.
         summary.push("\n\n(This summary is not complete. The files show what is done.)")
     }
     let old = std.mem.take(mut a.msgs)
-    if !a.log.is_empty() { summary.push("\n\n(All that was said and printed before is in ${a.log}. When a detail is missing here, grep it there instead of guessing.)") }
+    if !a.log.is_empty() { summary.push("\n\n(All that was said before is in ${a.log}: grep there for what is missing here.)") }
     a.msgs = app.compact.apply(move old, summary, a.context)
     app.images.forget(mut a.msgs, true)
     // The cache is void now anyway, and the rules that joined later may be gone.
@@ -2314,7 +2314,7 @@ priv fn agent_poll_procs(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
                 let r = app.shell.finish(move j.output, j.command, 0, "")
                 app.shell.shorten(mut r, j.command, a.session, "bash-${a.step}")
                 r.label = "Job $job goes on: ${r.label[4..]}"
-                r.output.push("\n[The command still runs and goes on as job $job. That was its output so far. Wait for it with job read and wait_ms, or do something else meanwhile.]")
+                r.output.push("\n[The command still runs, now as job $job. Wait for it with job read and wait_ms, or do something else meanwhile.]")
                 agent_record_result(mut a, slot, mut r, mut out)
                 continue
             }

@@ -198,7 +198,7 @@ static void pack_macos(const char *in, const char *out, const char *cuts) {
     h.nblocks = (uint32_t)nb;
 
     bytes sections[SECTIONS], payload = {0};
-    compress(b, nb, sections, ARM_WHOLE);
+    compress(b, nb, sections, WHOLE);
     uint32_t model = 0, src = (uint32_t)(sizeof h + sizeof(struct packed_block) * (size_t)nb);
     for (int s = 0; s < SECTIONS; s++) {
         h.sections[s] = (struct packed){src, (uint32_t)sections[s].n};
@@ -474,7 +474,7 @@ static void pack_linux(const char *in, const char *out) {
     }
     add_bytes(&l, file.p, to, h.size);
 
-    compress(l.b, l.n, sections, e->machine == ELF_X86_64 ? X86_WHOLE : ARM_WHOLE);
+    compress(l.b, l.n, sections, WHOLE);
     uint32_t src = (uint32_t)(sizeof h + sizeof(struct linux_block) * (size_t)(l.n + 1));
     h.nblocks = (uint32_t)l.n;
     for (int i = 0; i < SECTIONS; i++) h.sections[i] = src, src += (uint32_t)sections[i].n;

@@ -5,9 +5,13 @@
 #include <string.h>
 #include "codec.h"
 
+/* So many instructions keep their whole opcode at the start. */
+#ifndef WHOLE
+#define WHOLE 96
+#endif
+
 enum {
     ROUNDS = 9,
-    ARM_WHOLE = 96, X86_WHOLE = 24, /* x86 has more opcode classes to keep */
     SEEDS = 800, /* the contexts that tables start from */
     /* How many tables to share. More of them pack better, up to what one symbol can name. */
     MOST_CLASS_TABLES = 63, MOST_PART_TABLES = 62,

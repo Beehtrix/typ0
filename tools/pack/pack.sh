@@ -7,7 +7,8 @@ here="$(dirname "$0")"
 kind="$1" in="$2" out="$3"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-"${CC:-cc}" -std=gnu11 -O2 -Wall -Wextra -o "$work/pack" "$here/pack.c" -lm
+compile() { "${CC:-cc}" -std=gnu11 -O2 -Wall -Wextra "${@:2}" -o "$work/$1" "$here/pack.c" -lm; }
+compile pack
 case "$kind" in
 macos)
     "$work/pack" macos "$in" "$work/payload" "${4:-}"
@@ -24,7 +25,18 @@ linux-*)
     flags=(-target "$target-unknown-linux-gnu" -O2 -Wall -Wextra -ffreestanding -fno-builtin -fno-stack-protector -fno-vectorize
         -fno-slp-vectorize -fno-unroll-loops -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pic -fno-pie -c)
     [ "$target" = aarch64 ] && flags+=(-mno-outline-atomics) # those would come from a library
-    "$work/pack" linux "$in" "$work/payload"
+    if [ "$target" = x86_64 ]; then
+        # x86 has more opcode classes to keep, and nobody can tell the best number before: the smallest payload of several counts.
+        for whole in 16 20 24 28 32; do
+            { compile "pack$whole" "-DWHOLE=$whole" && "$work/pack$whole" linux "$in" "$work/try$whole"; } 2>"$work/said$whole" &
+        done
+        wait
+        payload=$(cd "$work" && ls -S try* | tail -1)
+        mv "$work/$payload" "$work/payload"
+        cat "$work/said${payload#try}" >&2
+    else
+        "$work/pack" linux "$in" "$work/payload"
+    fi
     printf '.section .payload,"a"\n.globl payload\n.p2align 4\npayload:\n.incbin "%s"\n' "$work/payload" > "$work/payload.S"
     cat > "$work/link.ld" <<'END'
 ENTRY(_start)

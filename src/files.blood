@@ -596,12 +596,15 @@ priv fn real_target(path: str, cwd: str) -> Result<str, str> needs {
 /// the path as it stands leads nowhere.
 pub fn meant(move args: str, cwd: str) -> str needs { std.sys.Fs } {
     let path = app.json.text_at(args, "path") ?? return args
-    if !path.starts_with("/") || path.contains("..") || (std.sys.Fs.exists(path) ?? true) { return args }
+    // The first slash can be missing too.
+    let bare = path.starts_with(cwd[1..])
+    if bare { path = "/$path" }
+    if !path.starts_with("/") || path.contains("..") || (!bare && (std.sys.Fs.exists(path) ?? true)) { return args }
     let at: u64 = 0
     for _ in 1..cwd.split("/").len() { at = path.find_from("/", at + 1) ?? path.len() }
     let folder: str = path[0..at].clone()
     let inner: str = path[1..].clone()
-    if folder != cwd && app.edits.likeness(folder, cwd) >= 85 && !(std.sys.Fs.exists(folder) ?? true) {
+    if bare || (app.edits.likeness(folder, cwd) >= 85 && !(std.sys.Fs.exists(folder) ?? true)) {
         inner = if at + 1 < path.len() { path[at + 1..].clone() } else { "." }
     } else if inner.is_empty() || !(std.sys.Fs.exists("$cwd/$inner") ?? false) { return args }
     let value = std.bytes.Bytes.new()

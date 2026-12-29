@@ -3,7 +3,6 @@ namespace app.hints
 
 const HM: u64 = 6144
 const HREAD: u64 = 524288
-const SPAN_MAX: u64 = 80
 const HHEAD: str = "[added automatically]\n"
 
 @overflow(wrap)
@@ -11,7 +10,8 @@ pub fn after(call: app.types.ToolCall, result: app.types.ToolResult, cwd: str, s
 needs { std.sys.Fs, std.sys.Env } {
     let n = call.name
     let base = std.path.normalize(cwd)
-    if n == "grep" { return h_grep(result, base, seen) }
+    // Few matches: what stands around them, as for the places in an error.
+    if n == "grep" { return if result.ok && std.text.count(result.output, "\n") <= 6 { h_bash(result.output, base, seen) } else { "" } }
     if n == "bash" || n == "shell" {
         if result.ok { return "" }
         let gone = h_gone(result.output, base)
@@ -162,166 +162,6 @@ priv fn h_digits(s: [u8], from: u64) -> (u64, u64) {
         i += 1
     }
     (n, i)
-}
-
-@overflow(wrap)
-priv fn h_ident(c: u8) -> bool {
-    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
-}
-
-@overflow(wrap)
-priv fn h_def(line: [u8]) -> bool {
-    let t = std.bytes.trim_ascii(line)
-    let e: u64 = 0
-    while e < t.len && h_ident(t[e]) { e += 1 }
-    if e == 0 { return false }
-    if h_has(b" if for while else elif try except switch catch ", t[0..e]) { return false }
-    std.bytes.ends_with(t, b"{") || std.bytes.ends_with(t, b":")
-}
-
-@overflow(wrap)
-priv fn h_indent(s: [u8]) -> u64 {
-    let i: u64 = 0
-    while i < s.len && (s[i] == ' ' || s[i] == '\t') { i += 1 }
-    i
-}
-
-@overflow(wrap)
-priv fn h_braces(s: [u8]) -> i64 {
-    let d: i64 = 0
-    for i in 0..s.len {
-        let c = s[i]
-        if c == '{' { d += 1 } else if c == '}' { d -= 1 }
-    }
-    d
-}
-
-@overflow(wrap)
-priv fn h_span(text: [u8], mi: u64) -> (u64, u64) {
-    let at: u64 = 0
-    let line: u64 = 0
-    let ta: u64 = 0
-    let tb: u64 = 0
-    let ok = false
-    while at < text.len {
-        let a = at
-        let b = std.bytes.next_line(text, mut at)
-        if line == mi { ta = a; tb = b; ok = true; break }
-        line += 1
-    }
-    if !ok { return (0, 0) }
-    let ml = text[ta..tb]
-    let md = h_indent(ml)
-    let st_s = u64.MAX
-    let st_e: u64 = 0
-    let st_line = mi
-    if h_def(ml) {
-        st_s = ta
-        st_e = tb
-    } else {
-        let cur_s = ta
-        let j = mi
-        while j > 0 && cur_s > 0 {
-            let e0 = cur_s - 1
-            let pe = if e0 > 0 && text[e0 - 1] == '\r' { e0 - 1 } else { e0 }
-            let ps = e0
-            while ps > 0 && text[ps - 1] != '\n' { ps -= 1 }
-            j -= 1
-            let l = text[ps..pe]
-            if h_def(l) && h_indent(l) < md {
-                st_s = ps
-                st_e = pe
-                st_line = j
-                break
-            }
-            cur_s = ps
-        }
-    }
-    if st_s == u64.MAX { return (0, 0) }
-    let sl = text[st_s..st_e]
-    let d0 = h_braces(sl)
-    let end = st_line
-    let ns = st_e
-    while ns < text.len && text[ns] != '\n' { ns += 1 }
-    if ns < text.len { ns += 1 }
-    let at2 = ns
-    let j = st_line + 1
-    let d = d0
-    let si = h_indent(sl)
-    while at2 < text.len {
-        let a = at2
-        let b = std.bytes.next_line(text, mut at2)
-        let l = text[a..b]
-        if d0 > 0 {
-            d += h_braces(l)
-            end = j
-            if d <= 0 { break }
-        } else if std.bytes.trim_ascii(l).len > 0 {
-            if h_indent(l) > si { end = j } else { break }
-        }
-        j += 1
-    }
-    (st_line + 1, end + 1)
-}
-
-@overflow(wrap)
-priv fn h_grep(result: app.types.ToolResult, base: str, seen: Vec<str>) -> str
-needs { std.sys.Fs, std.sys.Env } {
-    if !result.ok { return "" }
-    let ob: [u8] = result.output
-    // The matches: where their paths are in the output, and their line numbers.
-    let from: [u64; 6] = [0; 6]
-    let to: [u64; 6] = [0; 6]
-    let num: [u64; 6] = [0; 6]
-    let count: u64 = 0
-    let files: u64 = 0
-    let pos: u64 = 0
-    while pos < ob.len {
-        let a = pos
-        let b = std.bytes.next_line(ob, mut pos)
-        let i = std.bytes.find_byte(ob, a, b, ':')
-        if i == a || i == b { continue }
-        let (n, j) = h_digits(ob, i + 1)
-        if j == i + 1 || j >= b || ob[j] != ':' { continue }
-        let first = h_first(ob, from, to, count, ob[a..i]) == count
-        if count == 6 || (first && files == 3) { return "" }
-        if first { files += 1 }
-        from[count] = a
-        to[count] = i
-        num[count] = n
-        count += 1
-    }
-    let out = h_start()
-    let fb = std.bytes.Bytes.new()
-    for f in 0..count {
-        let path = ob[from[f]..to[f]]
-        if h_first(ob, from, to, f, path) < f { continue }
-        let abs = app.files.resolve(result.output[from[f]..to[f]].clone(), base)
-        if h_usable(abs, base, seen) == 0 || !h_load(abs, HREAD, mut fb) { continue }
-        let text: [u8] = fb.view_of()
-        let shown: [u64; 6] = [0; 6]
-        for j in f..count {
-            if num[j] == 0 || !std.bytes.eq(ob[from[j]..to[j]], path) { continue }
-            let (s, e) = h_span(text, num[j] - 1)
-            // More than a screen or two is a table, a class or a whole file, and would not even reach the match.
-            if s == 0 || e - s > SPAN_MAX { continue }
-            let dup = false
-            for k in f..j { if shown[k] == s { dup = true } }
-            if dup { continue }
-            shown[j] = s
-            h_row(mut out, "${h_inside(abs, base)}:$s-$e")
-            h_putnums(mut out, text, s - 1, e - 1)
-        }
-    }
-    h_done(move out)
-}
-
-// The first of the paths in `text` that is this one, or `count`.
-@overflow(wrap)
-priv fn h_first(text: [u8], from: [u64; 6], to: [u64; 6], count: u64, path: [u8]) -> u64 {
-    let k: u64 = 0
-    while k < count && !std.bytes.eq(text[from[k]..to[k]], path) { k += 1 }
-    k
 }
 
 /// Where the file is that a command did not find, when another folder of the workspace has it.
