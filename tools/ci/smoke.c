@@ -734,7 +734,7 @@ static void each(void) {
 static void stuck(void) {
     ask("stuck", "exec \"$TYP0\" ask --mode full 'wait'",
         CALL("0", "bash", "{\\\"command\\\":\\\"echo before; sleep 60\\\",\\\"timeout_ms\\\":500}") FINISH("tool_calls"), ANSWER, 0, "a command that hangs is stopped at its timeout_ms");
-    check(strstr(last_request, "before\\n[timed out;") != NULL, "the model gets what it printed and that it timed out", results());
+    check(strstr(last_request, "before\\n[timed out after 0 s.") != NULL, "the model gets what it printed and that it timed out", results());
 }
 
 /* A model that thinks until the output limit cuts it goes on from its thoughts, and does not do so for ever. */
@@ -760,6 +760,23 @@ static void repeats(void) {
     ask("repeats", "exec \"$TYP0\" ask --mode full 'loop'", SAME, SAME, 1, "a model that repeats a call that works is stopped");
     check(strstr(seen, "only repeated earlier calls") != NULL, "it says why", seen);
     check(strstr(last_request, "your last 5 steps only repeated") != NULL, "the model heard of it before", results());
+}
+
+/* A command that gives itself a time gets it. */
+static void slow(void) {
+    ask("slow", "exec \"$TYP0\" ask --mode full 'wait'",
+        CALL("0", "bash", "{\\\"command\\\":\\\"PATH=$PWD:$PATH; printf 'sleep 1; echo done-waiting' > timeout; chmod +x timeout; timeout -k 5 300 x\\\"}") FINISH("tool_calls"), ANSWER, 0, "a command with a timeout of its own ends");
+    check(strstr(last_request, "done-waiting") != NULL, "the model gets its output", results());
+}
+
+/* With nobody there to say what is missing, the model holds a long task against its work once more. */
+static void review(void) {
+    static char command[2000];
+    snprintf(command, sizeof command, "exec \"$TYP0\" ask --mode full 'say hello %01200d'", 7);
+    ask("review", command, CALLS, ANSWER, 0, "a long task is done");
+    check(strstr(last_request, "automatic check before the end") && strstr(last_request, "<task>") && strstr(seen, "checking the work"), "the model checked its work against it", last_request);
+    ask("review-short", "exec \"$TYP0\" ask --mode full 'say hello'", CALLS, ANSWER, 0, "a short task is done");
+    check(!strstr(last_request, "automatic check"), "without another step", last_request);
 }
 
 static void left(void) {
@@ -1432,7 +1449,7 @@ static const struct {
     {"hostile", hostile},
 #endif
     {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
-    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"broken-edits", broken_edits}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
+    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"broken-edits", broken_edits}, {"slow", slow}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
     {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
 };

@@ -97,6 +97,7 @@ priv struct ProcJob {
     pub handle: i32 = -1
     pub command: str = ""
     pub deadline_ms: u64 = 0
+    limit_ms: u64 = 0
     pub parallel: bool = true
     pub timed_out: bool = false
     kind: app.sandbox.Kind = .Open
@@ -1989,6 +1990,7 @@ priv fn agent_begin_bash(mut a: Agent, call: app.types.ToolCall, slot: u64, para
         handle: h,
         command: spec.command,
         deadline_ms: std.u64.saturating_add(now, timeout),
+        limit_ms: timeout,
         parallel: parallel,
         kind: p.kind,
         offline: a.cfg.sandbox == .Offline,
@@ -2131,7 +2133,7 @@ priv fn agent_poll_procs(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
         if (eof || j.timed_out) && code != -1 {
             let left = app.sys.C.proc_left(h) == 1
             app.sys.C.proc_close(h)
-            let why = if j.timed_out { "timed out" } else { "" }
+            let why = if j.timed_out { "timed out after ${j.limit_ms / 1000} s" } else { "" }
             let kind = j.kind
             let offline = j.offline
             // Compared while the next request is on its way.

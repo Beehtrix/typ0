@@ -2,7 +2,7 @@
 namespace app.shell
 
 priv const DEFAULT_TIMEOUT_MS: u64 = 120000
-priv const MAX_TIMEOUT_MS: u64 = 600000
+priv const MAX_TIMEOUT_MS: u64 = 3600000
 priv const LABEL_BYTES: u64 = 300
 priv const HEAD_CAP: u64 = 12288
 priv const MAX_PATHS: u64 = 64
@@ -39,9 +39,40 @@ pub fn parse(args: str) -> Option<Spec> {
         }
     }
     if !has_cmd { return .None }
-    let ms = timeout ?? DEFAULT_TIMEOUT_MS
+    let ms = timeout ?? DEFAULT_TIMEOUT_MS + stated_ms(cmd)
     if ms > MAX_TIMEOUT_MS { ms = MAX_TIMEOUT_MS }
     .Some(Spec { command: cmd, timeout_ms: ms })
+}
+
+/// The longest time that the command itself gives to `timeout` or `sleep`, when that is more than usual.
+@overflow(wrap)
+priv fn stated_ms(cmd: str) -> u64 {
+    let most: u64 = 0
+    for word in ["timeout ", "sleep "] {
+        let at: u64 = 0
+        loop {
+            let from = cmd.find_from(word, at) ?? break
+            at = from + word.len()
+            if from > 0 && !" \n;&|(".contains(cmd[from - 1..from]) { continue }
+            // Options come first, some with a value: timeout -k 5 600
+            let i = at
+            while i < cmd.len() && cmd.byte(i) == '-' {
+                let words: u64 = if i + 2 < cmd.len() && cmd.byte(i + 1) != '-' && cmd.byte(i + 2) == ' ' { 2 } else { 1 }
+                for _ in 0..words {
+                    while i < cmd.len() && cmd.byte(i) != ' ' { i += 1 }
+                    while i < cmd.len() && cmd.byte(i) == ' ' { i += 1 }
+                }
+            }
+            let n: u64 = 0
+            while i < cmd.len() && cmd.byte(i) >= '0' && cmd.byte(i) <= '9' && n < 100_000 {
+                n = n * 10 + (cmd.byte(i) - '0').to_u64()
+                i += 1
+            }
+            let unit: u64 = if i < cmd.len() && cmd.byte(i) == 'm' { 60_000 } else if i < cmd.len() && cmd.byte(i) == 'h' { 3_600_000 } else { 1000 }
+            most = std.num.max(most, n * unit)
+        }
+    }
+    if most > 60_000 { most } else { 0 }
 }
 
 /// Collects output with bounded memory: keeps the start and the end and counts what it dropped.
@@ -253,7 +284,7 @@ pub fn finish(move o: Output, command: str, code: i32, why: str) -> app.types.To
     }
     if body.is_empty() { body.push_str("(no output)") }
     let suffix = ""
-    if why == "timed out" { suffix = "[timed out; if it was stuck, not slow, run it next with a short timeout_ms]" }
+    if why.starts_with("timed out") { suffix = "[$why. If it was slow, give it more with timeout_ms or start it as a job; if it was stuck, run it next with a short timeout_ms]" }
     else if why == "interrupted" { suffix = "[interrupted by the user]" }
     else if code != 0 {
         let s = std.bytes.Bytes.new()
@@ -308,7 +339,7 @@ pub fn one_line(command: str) -> str {
 @overflow(wrap)
 priv fn result_label(command: str, code: i32, why: str) -> str {
     let out = std.bytes.Bytes.new()
-    if why == "timed out" { out.push_str("Timed out") }
+    if why.starts_with("timed out") { out.push_str("Timed out") }
     else if why == "interrupted" { out.push_str("Cancelled") }
     else if code != 0 {
         out.push_str("Exited ")
