@@ -16,3 +16,5 @@ python3 tools/terminal-bench/report.py terminal-bench-jobs
 Three tasks need an H100: `-- -x '*math-eval-grader' -x '*fp8-rmsnorm-gemm' -x '*jax-speedrun-gpu'` leaves them out. Count them as failed when you compare. To run another harness the same way, name it in place of `self`: `claude-code`, `codex`, `opencode-v2`, `pi` or `fx`.
 
 The task images are built for x86-64. On Apple silicon, Docker emulates them: use it only to try things out. Published times come from another host of the model, so compare scores, tokens and cost rather than time. One try per task gives a margin of about 6 points.
+
+`self` stops a task at `MAX_COST` dollars, 4 unless you set it. The other harnesses have no such limit, so say so when you publish. Daytona gives a sandbox at most 4 processors, 8 GB of memory and 10 GB of disk by default, which is too little for 19 of the tasks.

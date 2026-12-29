@@ -22,7 +22,7 @@ LOGS = EnvironmentPaths.agent_dir.as_posix()
 
 
 class Agent(BaseInstalledAgent):
-    capabilities = AgentCapabilities(reasoning_effort=True)
+    capabilities = AgentCapabilities(reasoning_effort=True, skills=True, mcp_servers=True)
     MODEL_CONNECTION = ModelConnectionSpec(supported_api_formats=[ModelApiFormat.OPENAI_CHAT_COMPLETIONS])
 
     def __init__(self, *args, reasoning_effort: str | None = None, **kwargs):
@@ -48,15 +48,29 @@ class Agent(BaseInstalledAgent):
         await self.exec_as_root(environment, command=f"chmod 755 {BINARY} && {BINARY} --version")
 
     @override
+    async def configure(self, environment: BaseEnvironment) -> None:
+        # Some tasks bring skills and servers for the agent.
+        home = f'"$HOME/.{NAME}"'
+        if self.skills_dir:
+            source = shlex.quote(self.skills_dir)
+            await self.exec_as_agent(environment, command=f"mkdir -p {home}/skills && if [ -d {source} ]; then cp -R {source}/. {home}/skills/; fi")
+        if self.mcp_servers:
+            servers = {s.name: {"command": s.command, "args": s.args} if s.transport == "stdio" else {"url": s.url} for s in self.mcp_servers}
+            text = shlex.quote(json.dumps({"mcpServers": servers}))
+            await self.exec_as_agent(environment, command=f"mkdir -p {home} && printf %s {text} > {home}/mcp.json")
+
+    @override
     @with_prompt_template
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         effort = f"--effort {shlex.quote(self.effort)} " if self.effort else ""
+        # One task in a loop can cost more than all the others together.
+        limit = f"--max-cost {float(os.environ.get('MAX_COST') or 4):.2f} "
         try:
             # The task's own time limit ends a run, not a number of steps. Events and errors go to files, so nothing waits for a reader.
             await self.exec_as_agent(
                 environment,
                 command=(
-                    f"{BINARY} ask --mode full --max-steps 100000 --json-stream --model {shlex.quote(self.model_name)} {effort}"
+                    f"{BINARY} ask --mode full --max-steps 100000 --json-stream --model {shlex.quote(self.model_name)} {effort}{limit}"
                     f"-- {shlex.quote(instruction)} </dev/null >{LOGS}/events.jsonl 2>{LOGS}/stderr.txt"
                 ),
                 env=self.model_connection.env,

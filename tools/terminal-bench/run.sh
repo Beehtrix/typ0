@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs Terminal-Bench 4.1 with one harness after the other: same model, provider, effort, tasks and limits.
-# usage: MODEL=openrouter/<vendor>/<model> [EFFORT=max] [SANDBOX=modal] [TRIALS=1] [JOBS=8] run.sh HARNESS... [-- HARBOR OPTIONS]
-# HARNESS: self, claude-code, codex, opencode-v2, pi or fx, with a version as in pi@1.12.0. AGENT_BUILDS holds the Linux builds for self.
+# usage: MODEL=openrouter/<vendor>/<model> [EFFORT=max] [SANDBOX=modal] [TRIALS=1] [JOBS=8] [MAX_COST=4] run.sh HARNESS... [-- HARBOR OPTIONS]
+# HARNESS: self, claude-code, codex, opencode-v2, pi or fx, with a version as in pi@1.12.0. AGENT_BUILDS holds the Linux builds for self,
+# and MAX_COST is what it may spend on one task, in dollars.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${MODEL:?}" "${OPENROUTER_API_KEY:?}"
