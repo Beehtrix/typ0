@@ -6,11 +6,6 @@ const HREAD: u64 = 524288
 const SPAN_MAX: u64 = 80
 const HHEAD: str = "[added automatically]\n"
 const HSRC: str = " rs c h cc cpp cxx hpp hh hxx m mm go py js jsx ts tsx mjs cjs java kt rb php cs swift scala sh bash zsh lua pl r sql dart ex exs erl hs ml clj vue svelte blood html css scss "
-// What to try after a name, the bare name first.
-const HPY: str = " .py /__init__.py"
-const HRS: str = " .rs /mod.rs"
-const HC: str = " .h .hpp .hh .hxx .c .cc .cpp .cxx"
-const HWEB: str = " .ts .tsx .js .jsx .mjs .cjs .json .css .html .vue .svelte .rb /index.ts /index.tsx /index.js /index.jsx /index.mjs /index.cjs"
 
 @overflow(wrap)
 pub fn after(call: app.types.ToolCall, result: app.types.ToolResult, cwd: str, seen: Vec<str>) -> str
@@ -25,10 +20,6 @@ needs { std.sys.Fs, std.sys.Env } {
     }
     if n == "glob" { return h_pick(call.args, result, base, seen, false) }
     if n == "list" { return h_pick(call.args, result, base, seen, true) }
-    if n == "read" {
-        if !result.ok { return "" }
-        return h_read(call.args, base, seen)
-    }
     ""
 }
 
@@ -476,107 +467,5 @@ needs { std.sys.Fs, std.sys.Env } {
     if !h_load(raw, HM, mut fb) { return "" }
     let out = h_start()
     h_row(mut out, fb.view_of())
-    out.into_str_lossy()
-}
-
-// Names the file that `name`, seen in a file in `dir`, stands for in `row`; false when there is none.
-@overflow(wrap)
-priv fn h_try(mut row: std.bytes.Bytes, dir: view str, name: [u8], self_abs: str, base: str, seen: Vec<str>, exts: str) -> bool
-needs { std.sys.Fs, std.sys.Env } {
-    let root = std.text.from_utf8_lossy(name)
-    if !root.starts_with("/") { root = "$dir/$root" }
-    root = std.path.normalize(root)
-    for ext in exts.split(" ") {
-        let path = "$root$ext"
-        let size = h_flen(path)
-        if size == 0 { continue }
-        if path != self_abs && h_usable(path, base, seen) > 0 {
-            let rel = h_inside(path, base)
-            if !h_has(row.view_of(), rel) { row.push_str(" $rel ($size bytes)") }
-        }
-        return true
-    }
-    false
-}
-
-@overflow(wrap)
-priv fn h_line(mut row: std.bytes.Bytes, line: [u8], dir: str, self_abs: str, base: str, seen: Vec<str>)
-needs { std.sys.Fs, std.sys.Env } {
-    let tb = std.bytes.trim_ascii(line)
-    if tb.len == 0 { return }
-    let nq = !h_has(tb, b"\"") && !h_has(tb, b"'")
-    let isinc = std.bytes.starts_with(tb, b"#include")
-    if (std.bytes.starts_with(tb, b"from ") || std.bytes.starts_with(tb, b"import ")) && nq {
-        let i: u64 = 0
-        while i < tb.len {
-            while i < tb.len && !h_ident(tb[i]) { i += 1 }
-            let s = i
-            while i < tb.len && h_ident(tb[i]) { i += 1 }
-            if i > s && !app.highlight.one_of(tb[s..i], b" from import as ") {
-                let tok = tb[s..i]
-                let ok = h_try(mut row, dir, tok, self_abs, base, seen, HPY)
-                if !ok && dir != base {
-                    let _ = h_try(mut row, base, tok, self_abs, base, seen, HPY)
-                }
-            }
-        }
-        return
-    }
-    if h_has(tb, b"mod ") && !isinc && !h_has(tb, b"=") && nq {
-        let mp = h_find(tb, b"mod ", 0)
-        let s = mp + 4
-        let e = s
-        while e < tb.len && h_ident(tb[e]) { e += 1 }
-        if e > s {
-            let tok = tb[s..e]
-            let _ = h_try(mut row, dir, tok, self_abs, base, seen, HRS)
-        }
-        return
-    }
-    if !(h_has(tb, b"import") || h_has(tb, b"require") || isinc) { return }
-    let relreq = h_has(tb, b"require_relative")
-    let i: u64 = 0
-    while i < tb.len {
-        let c = tb[i]
-        if c != '\'' && c != '"' {
-            i += 1
-            continue
-        }
-        let s = i + 1
-        let j = h_find(tb, if c == '"' { b"\"" } else { b"'" }, s)
-        if j >= tb.len { break }
-        let qb = tb[s..j]
-        if qb.len > 1 && (std.bytes.starts_with(qb, b".") || std.bytes.starts_with(qb, b"/") || relreq || isinc) {
-            let exts: str = if isinc { HC } else { HWEB }
-            let _ = h_try(mut row, dir, qb, self_abs, base, seen, exts)
-        }
-        i = j + 1
-    }
-}
-
-@overflow(wrap)
-priv fn h_read(args: str, base: str, seen: Vec<str>) -> str
-needs { std.sys.Fs, std.sys.Env } {
-    let raw = app.json.text_at(args, "path") ?? ""
-    if raw.len() == 0 { return "" }
-    let abs = app.files.resolve(raw, base)
-    // The first look at a file has said it.
-    for s in seen { if app.files.resolve(s, base) == abs { return "" } }
-    if h_secret(abs, base) { return "" }
-    let fb = std.bytes.Bytes.new()
-    if !h_load(abs, HREAD, mut fb) { return "" }
-    let ty: [u8] = fb.view_of()
-    let dir = std.path.parent(abs) ?? base
-    let row = std.bytes.Bytes.with_capacity(HM)
-    row.push_bytes(b"Local imports:")
-    let at: u64 = 0
-    while at < ty.len {
-        let a = at
-        let b = std.bytes.next_line(ty, mut at)
-        h_line(mut row, ty[a..b], dir, abs, base, seen)
-    }
-    if row.len() <= 14 { return "" }
-    let out = h_start()
-    h_row(mut out, row.view_of())
     out.into_str_lossy()
 }

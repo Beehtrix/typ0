@@ -197,8 +197,9 @@ pub fn server(c: app.config.Config, name: str) -> Route needs { std.sys.Fs, std.
     }
     // OpenAI's newest models have tools only there.
     let api = app.json.text_at(entry, "api") ?? ""
-    r.responses = r.base == known(known_index("openai"), BASE) || api == "responses"
-    r.messages = api == "messages" || (api != "chat" && r.base == known(known_index("anthropic"), BASE))
+    if api.is_empty() { api = if r.base == known(known_index("openai"), BASE) { "responses" } else if r.base == known(known_index("anthropic"), BASE) { "messages" } else { "" } }
+    r.responses = api == "responses"
+    r.messages = api == "messages"
     r
 }
 
