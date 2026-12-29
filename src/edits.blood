@@ -29,6 +29,9 @@ pub fn parse(args: str) -> Result<Vec<Edit>, str> {
             list = app.json.string_span(bytes, f.val_start, f.val_end) ?? args[f.val_start..f.val_end].clone()
         }
     }
+    if list.starts_with("[") && app.json.validate(list) is .Some(_) {
+        return .Err("edits is a string with broken JSON in it, perhaps a quote that is not escaped. Send edits as a list, not as a string")
+    }
     for item in app.json.array_items(list, 0, list.len()) ?? [] {
         let .Some(e) = one(list[item.0..item.1].clone()) else { return .Err("edits[${out.len()}] needs the strings old_text and new_text") }
         out.push(e)

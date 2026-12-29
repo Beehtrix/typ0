@@ -2,7 +2,11 @@
 namespace app.compact
 
 priv const UNKNOWN_CONTEXT: u64 = 128_000
+/// Every step pays for the whole conversation again, and models lose track of a very long one, so more of a window is not used.
+priv const LONG_CONTEXT: u64 = 250_000
 priv const KEEP_TOKENS: u64 = 30_000
+/// Of what the user wrote before, word for word.
+priv const USER_TOKENS: u64 = 10_000
 priv const MSG_COST: u64 = 4
 priv const CALL_COST: u64 = 8
 priv const TOOL_SIDE: u64 = 1_000
@@ -31,7 +35,7 @@ pub fn estimate(msgs: Vec<app.types.Msg>) -> u64 {
 }
 
 pub fn needed(size: u64, context: u64) -> bool {
-    let window = if context == 0 { UNKNOWN_CONTEXT } else { context }
+    let window = if context == 0 { UNKNOWN_CONTEXT } else { std.num.min(context, LONG_CONTEXT) }
     // 80 percent of the window; the remaining fifth leaves room for the reply.
     let threshold = window / 5 * 4 + window % 5 * 4 / 5
     size >= threshold
@@ -41,8 +45,8 @@ pub fn needed(size: u64, context: u64) -> bool {
 pub fn request() -> str {
     """
 Summarize this conversation as a dense hand-over for another assistant that will continue the work.
-Cover, in order: the goal; the user's constraints in their own words; decisions made and why; files changed and why; the current state of the work; commands that matter; and the next steps.
-Keep it specific and compact, at most 1200 words. Reply with the summary only.
+Cover, in order: the goal; the user's constraints in their own words; what was found out, with exact names, numbers and paths; decisions made and why; what was tried and did not work; files changed and why; the current state of the work, with what is checked and what is not; commands that matter; and the next steps.
+Keep it specific and compact, at most 2000 words. Reply with the summary only.
 """
 }
 
@@ -78,7 +82,31 @@ priv fn keep_tokens(context: u64) -> u64 {
     if context == 0 { KEEP_TOKENS } else { std.num.min(KEEP_TOKENS, context / 4) }
 }
 
-/// The conversation after a summary: system message, summary, and the latest messages that still fit.
+/// Which of the messages before `to` the user wrote and still count word for word: the first one, which holds the task, and the latest that fit.
+priv fn users_own(msgs: Vec<app.types.Msg>, to: u64, room: u64) -> Vec<bool> {
+    let keep: Vec<bool> = []
+    let first = to
+    for i in 0..to {
+        keep.push(false)
+        if first == to && is_users(msgs[i]) { first = i }
+    }
+    if first == to { return keep }
+    let cost = msg_cost(msgs[first])
+    if cost <= room { keep[first] = true } else { cost = 0 }
+    let i = to
+    while i > first + 1 {
+        i -= 1
+        if !is_users(msgs[i]) { continue }
+        cost += msg_cost(msgs[i])
+        if cost > room { break }
+        keep[i] = true
+    }
+    keep
+}
+
+priv fn is_users(m: app.types.Msg) -> bool { m.role == .User && !m.text.starts_with("The earlier conversation was compacted.") }
+
+/// The conversation after a summary: system message, the user's own words, summary, and the latest messages that still fit.
 /// Never separates a tool result from its call.
 pub fn apply(move msgs: Vec<app.types.Msg>, summary: str, context: u64) -> Vec<app.types.Msg> {
     let total = msgs.len()
@@ -96,14 +124,15 @@ pub fn apply(move msgs: Vec<app.types.Msg>, summary: str, context: u64) -> Vec<a
     }
     // The results of a step stay with their calls, which come right before them.
     while from < total && from > base && msgs[from].role == .Tool { from -= 1 }
-    let out = Vec.with_capacity(total - from + 2)
+    let own = users_own(msgs, from, std.num.min(USER_TOKENS, keep / 2))
+    let out: Vec<app.types.Msg> = Vec.with_capacity(total - from + 4)
     let note = std.text.concat(SUMMARY_NOTE, summary)
     let idx: u64 = 0
     for m in move msgs {
-        if idx == base {
+        if idx == from {
             out.push(app.types.Msg { role: .User, text: std.mem.take(mut note) })
         }
-        if idx < base || idx >= from {
+        if idx < base || idx >= from || own[idx] {
             if idx >= from && m.role == .Tool && m.text.len() > TOOL_SIDE * 2 {
                 let cut = cut_tool(m.text)
                 out.push(app.types.Msg { text: cut, ..m })

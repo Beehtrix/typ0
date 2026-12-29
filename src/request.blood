@@ -80,6 +80,12 @@ priv fn back_as(o: Options) -> str {
     if o.model.starts_with("anthropic/") || o.model.starts_with("openai/") || o.model.starts_with("google/") { "sealed" } else { "reasoning" }
 }
 
+/// Whether the model gets back thoughts that no vendor has sealed.
+pub fn takes_thoughts(dialect: Dialect, responses: bool, echo: bool, model: str) -> bool {
+    let back = back_as(Options { model: model.clone(), dialect: dialect, echo: echo })
+    !responses && (back == ECHO || back == "reasoning")
+}
+
 /// These models cache only up to a mark; for the others the servers find the common start by themselves.
 priv fn wants_marks(o: Options) -> bool {
     match o.dialect {
