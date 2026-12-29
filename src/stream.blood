@@ -796,7 +796,7 @@ pub fn plain(text: str) -> str {
 /// In the code of the error when a ChatGPT plan is used up.
 pub const PLAN_LIMIT: str = "subscription_sharing_usage_limit_exceeded"
 
-priv fn no_credit(text: str) -> bool { text.contains("insufficient_quota") || text.contains("exceeded your current quota") || text.contains("nsufficient balance") }
+priv fn no_credit(text: str) -> bool { text.contains("insufficient_quota") || text.contains("exceeded your current quota") || text.contains("nsufficient balance") || text.contains("per-day") }
 
 /// Waiting does not help with these, unlike with a rate limit: nothing is left, or the gateway wants to be paid before it answers.
 pub fn hopeless(text: str) -> bool { no_credit(text) || text == app.chatgpt.LIMIT || text.contains("ree credits") || text.contains("No access to this model") }
