@@ -155,7 +155,7 @@ priv fn add_action(mut plan: Vec<Action>, msg: u64, old_len: u64, move value: st
 }
 
 /// Steps until a token that is gone has paid for one that has to be read again without the cache.
-pub fn payback(model: str) -> u64 { if model.contains("deepseek") { 40 } else if model.contains("claude") { 12 } else { 4 } }
+pub fn payback(model: str) -> u64 { if model.contains("claude") || model.contains("deepseek") { 20 } else { 4 } }
 
 /// `cold`: the server has forgotten the conversation, so nothing is lost by a change in the middle.
 @overflow(wrap)

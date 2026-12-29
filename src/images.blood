@@ -332,7 +332,7 @@ priv fn as_file(m: app.types.Media, eyes: Eyes) -> bool {
 }
 
 /// Appends the pictures of a message as content parts, each with a comma after it. The Responses API has its own names for them.
-pub fn push_parts(mut out: std.bytes.Bytes, m: app.types.Msg, eyes: Eyes, responses: bool) needs { std.sys.Fs, std.sys.Env } {
+pub fn push_parts(mut out: std.bytes.Bytes, m: app.types.Msg, eyes: Eyes, responses: bool, native: bool) needs { std.sys.Fs, std.sys.Env } {
     for p in m.media {
         let name = if p.label.is_empty() { "[${p.name}]" } else { p.label.clone() }
         if !p.gone.is_empty() {
@@ -355,7 +355,8 @@ pub fn push_parts(mut out: std.bytes.Bytes, m: app.types.Msg, eyes: Eyes, respon
             continue
         }
         if m.media.len() > 1 { push_text(mut out, name, responses) }
-        if pdf {
+        if native { out.push_str("{\"type\":\"${if pdf { "document" } else { "image" }}\",\"source\":{\"type\":\"base64\",\"media_type\":\"${if pdf { "application/pdf" } else { "image/$kind" }}\",\"data\":\"") }
+        else if pdf {
             out.push_str(if responses { "{\"type\":\"input_file\",\"filename\":" } else { "{\"type\":\"file\",\"file\":{\"filename\":" })
             app.json.quote(mut out, p.name)
             out.push_str(",\"file_data\":\"data:application/pdf;base64,")

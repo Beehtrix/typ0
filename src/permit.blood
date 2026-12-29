@@ -322,7 +322,7 @@ priv fn b_ci_ends(a: [u8], b: [u8]) -> bool {
     true
 }
 
-priv fn b_ci_has(a: [u8], b: [u8]) -> bool {
+pub fn b_ci_has(a: [u8], b: [u8]) -> bool {
     let m = b.len()
     if m == 0 {
         return true

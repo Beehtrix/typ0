@@ -60,7 +60,7 @@ priv fn push_msg(mut out: std.bytes.Bytes, m: app.types.Msg, eyes: app.images.Ey
         }
         if m.media.is_empty() { app.json.quote(mut out, m.text) } else {
             out.push_byte('[')
-            app.images.push_parts(mut out, m, eyes, true)
+            app.images.push_parts(mut out, m, eyes, true, false)
             out.push_str("{\"type\":\"input_text\",\"text\":")
             app.json.quote(mut out, m.text)
             out.push_str("}]")

@@ -30,6 +30,9 @@ pub struct Decoder {
     pub loose: bool = false
     /// The events are those of the Responses API.
     pub responses: bool = false
+    /// The events are those of the Messages API.
+    pub messages: bool = false
+    priv block: app.anthropic.Block = app.anthropic.Block {}
     priv spoke: bool = false
     priv part: Part = .Start
     priv held: str = ""
@@ -136,6 +139,7 @@ priv fn Decoder.dispatch(mut d: Decoder, mut out: Vec<app.types.StreamEvent>) {
         }
         d.end(mut out)
     } else if d.responses { app.responses.event(std.text.from_utf8_lossy(payload), mut d.spoke, mut out) }
+    else if d.messages { app.anthropic.event(std.text.from_utf8_lossy(payload), mut d.block, mut d.used, mut out) }
     else if payload.len() > 0 { parse_event(mut d, payload, mut out) }
     moved.clear()
     d.data = move moved
@@ -763,7 +767,7 @@ priv fn parse_stream_error(mut s: Scan, src: [u8], mut out: Vec<app.types.Stream
 }
 
 /// The message in the value of an "error". OpenRouter may only say that the provider failed; what that one said stands in `metadata.raw`.
-priv fn message_of(e: str) -> str {
+pub fn message_of(e: str) -> str {
     if e.starts_with("\"") { return app.json.string_span(e, 0, e.len()) ?? "" }
     let msg = app.json.text_at(e, "message") ?? ""
     let raw = app.json.text_at(app.json.raw_at(e, "metadata"), "raw") ?? ""

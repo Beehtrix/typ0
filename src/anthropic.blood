@@ -1,0 +1,134 @@
+/// Anthropic's Messages API: the body of a request, and the events of its answer. Its other address, for Chat Completions, has no prompt cache.
+namespace app.anthropic
+
+priv const CACHED: str = ",\"cache_control\":{\"type\":\"ephemeral\"}"
+
+/// The content block that is arriving.
+pub struct Block { pub kind: str = "", pub text: str = "", pub seal: str = "" }
+
+/// Writes over `out`. The server marks the end of the conversation for its cache by itself; the system has a mark of its own.
+pub fn body(mut out: std.bytes.Bytes, msgs: [app.types.Msg], o: app.request.Options) needs { std.sys.Fs, std.sys.Env } {
+    out.clear()
+    out.reserve(app.request.cap_body(msgs, o))
+    // A request has to name a limit, and all of the models take this one.
+    out.push_str("{\"model\":")
+    app.json.quote(mut out, o.model)
+    out.push_str(",\"max_tokens\":64000,\"stream\":true")
+    out.push_str(CACHED)
+    // Older models refuse both.
+    if !o.bare {
+        out.push_str(",\"thinking\":{\"type\":\"adaptive\",\"display\":\"summarized\"}")
+        if !o.effort.is_empty() {
+            push_id(mut out, ",\"output_config\":{\"effort\":", o.effort)
+            out.push_byte('}')
+        }
+    }
+    if !o.tools.is_empty() {
+        out.push_str(",\"tools\":[")
+        for item in app.json.array_items(o.tools, 0, o.tools.len()) ?? [] {
+            if item.0 > 1 { out.push_byte(',') }
+            out.push_str(app.json.raw_at(o.tools[item.0..item.1].clone(), "function").replace("\"parameters\":{\"type\":\"object\"", "\"input_schema\":{\"type\":\"object\""))
+        }
+        out.push_byte(']')
+    }
+    // Messages of one side that follow each other are one message.
+    let side: app.types.Role = .System
+    for m in msgs {
+        if m.role == .System {
+            out.push_str(",\"system\":[")
+            push_text(mut out, m.text)
+            out.truncate(out.len() - 1)
+            out.push_str(CACHED)
+            out.push_str("}]")
+            continue
+        }
+        let own: app.types.Role = if m.role == .Assistant { .Assistant } else { .User }
+        if own == side { out.push_byte(',') } else {
+            out.push_str(if side == .System { ",\"messages\":[" } else { "]}," })
+            out.push_str(if own == .User { "{\"role\":\"user\",\"content\":[" } else { "{\"role\":\"assistant\",\"content\":[" })
+            side = own
+        }
+        if own == .Assistant { push_reply(mut out, m) } else {
+            if m.role == .Tool {
+                push_id(mut out, "{\"type\":\"tool_result\",\"tool_use_id\":", m.call_id)
+                out.push_str(",\"content\":[")
+            }
+            if !m.media.is_empty() { app.images.push_parts(mut out, m, o.eyes, false, true) }
+            push_text(mut out, m.text)
+            if m.role == .Tool { out.push_str("]}") }
+        }
+    }
+    out.push_str("]}]}")
+}
+
+priv fn push_id(mut out: std.bytes.Bytes, before: str, id: str) {
+    out.push_str(before)
+    app.json.quote(mut out, app.repair.plain_name(id))
+}
+
+priv fn push_text(mut out: std.bytes.Bytes, text: str) {
+    out.push_str("{\"type\":\"text\",\"text\":")
+    // It refuses a text of nothing but spaces.
+    app.json.quote(mut out, if text.trim_view().is_empty() { "(nothing)" } else { text })
+    out.push_byte('}')
+}
+
+/// What the model thought and said goes back as it came, then its calls.
+priv fn push_reply(mut out: std.bytes.Bytes, m: app.types.Msg) {
+    if !m.sealed.is_empty() { out.push_str(m.sealed) } else if !m.text.is_empty() || m.calls.is_empty() { push_text(mut out, m.text) }
+    for c in m.calls {
+        if out.byte(out.len() - 1) == '}' { out.push_byte(',') }
+        push_id(mut out, "{\"type\":\"tool_use\",\"id\":", c.id)
+        push_id(mut out, ",\"name\":", c.name)
+        out.push_str(",\"input\":")
+        out.push_str(if app.json.is_object(c.args) { c.args } else { "{}" })
+        out.push_byte('}')
+    }
+}
+
+/// Reads one event. What was used is known in parts, and `used` has it at the end.
+pub fn event(text: str, mut b: Block, mut used: Option<app.types.Usage>, mut out: Vec<app.types.StreamEvent>) {
+    let kind = app.json.text_at(text, "type") ?? ""
+    let index = app.json.num_at(text, "index") ?? 0
+    let delta = app.json.raw_at(text, "delta")
+    if kind == "content_block_delta" {
+        if app.json.text_at(delta, "text") is .Some(t) {
+            b.text.push(t)
+            out.push(.Text(t))
+        } else if app.json.text_at(delta, "thinking") is .Some(t) {
+            b.text.push(t)
+            out.push(.Reasoning(t))
+        } else if app.json.text_at(delta, "partial_json") is .Some(part) { out.push(.CallArgs { index, part }) }
+        else if app.json.text_at(delta, "signature") is .Some(s) { b.seal = s }
+    } else if kind == "content_block_start" {
+        let raw = app.json.raw_at(text, "content_block")
+        b = Block { kind: app.json.text_at(raw, "type") ?? "" }
+        if b.kind == "tool_use" { out.push(.CallStart { index, id: app.json.text_at(raw, "id") ?? "", name: app.json.text_at(raw, "name") ?? "" }) }
+        // It comes whole.
+        if b.kind == "redacted_thinking" { out.push(.Sealed { signed: false, fields: raw[1..raw.len() - 1].clone() }) }
+    } else if kind == "content_block_stop" {
+        if b.kind == "thinking" || (b.kind == "text" && !b.text.trim_view().is_empty()) {
+            let fields = std.bytes.Bytes.new()
+            fields.push_str("\"type\":\"${b.kind}\",\"${b.kind}\":")
+            app.json.quote(mut fields, b.text)
+            if b.kind == "thinking" {
+                fields.push_str(",\"signature\":")
+                app.json.quote(mut fields, b.seal)
+                if !b.text.is_empty() { out.push(.Reasoning("\n\n")) }
+            }
+            out.push(.Sealed { signed: false, fields: fields.into_str_lossy() })
+        }
+    } else if kind == "message_start" || kind == "message_delta" {
+        let u = if kind == "message_start" { app.json.raw_at(app.json.raw_at(text, "message"), "usage") } else { app.json.raw_at(text, "usage") }
+        let all = used ?? app.types.Usage {}
+        if app.json.num_at(u, "input_tokens") is .Some(n) {
+            all.cached = app.json.num_at(u, "cache_read_input_tokens") ?? 0
+            all.input = n.saturating_add(all.cached).saturating_add(app.json.num_at(u, "cache_creation_input_tokens") ?? 0)
+        }
+        all.output = app.json.num_at(u, "output_tokens") ?? all.output
+        used = .Some(all)
+        let why = app.json.text_at(delta, "stop_reason") ?? ""
+        if why == "model_context_window_exceeded" { out.push(.Failed(why)) }
+        else if !why.is_empty() { out.push(.Finish(if why == "max_tokens" { "length" } else if why == "refusal" { "content_filter" } else { "stop" })) }
+    } else if kind == "error" { out.push(.Failed(app.stream.message_of(app.json.raw_at(text, "error")))) }
+}

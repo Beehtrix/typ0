@@ -7,14 +7,14 @@
 
 enum {
     ROUNDS = 9,
-    ARM_WHOLE = 96, X86_WHOLE = 40, /* x86 has more opcode classes to keep */
-    SEEDS = 400, /* the contexts that tables start from */
+    ARM_WHOLE = 96, X86_WHOLE = 24, /* x86 has more opcode classes to keep */
+    SEEDS = 800, /* the contexts that tables start from */
     /* How many tables to share. More of them pack better, up to what one symbol can name. */
     MOST_CLASS_TABLES = 63, MOST_PART_TABLES = 62,
 };
 
 /* What a table costs in the model, in bits: each symbol, each gap between symbols, each change of table from one context to the next. */
-static const double SYMBOL_BITS = 3.2, GAP_BITS = 4, CHANGE_BITS = 7;
+static const double SYMBOL_BITS = 3.2, GAP_BITS = 4, CHANGE_BITS = 10;
 
 static const int part_bit[PARTS] = {16, 10, 5, 0}, part_symbols[PARTS] = {32, 64, 32, 32};
 

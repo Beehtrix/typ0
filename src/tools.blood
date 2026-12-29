@@ -137,19 +137,8 @@ pub fn canonical(raw: str) -> str {
 }
 
 priv fn bad_args(name: str) -> app.types.ToolResult {
-    let example = if name == "read" {
-        "{\"path\":\"a.txt\"}"
-    } else if name == "write" {
-        "{\"path\":\"a.txt\",\"content\":\"hi\"}"
-    } else if name == "edit" {
-        "{\"path\":\"a.txt\",\"old_text\":\"old\",\"new_text\":\"new\"}"
-    } else if name == "grep" {
-        "{\"pattern\":\"foo\"}"
-    } else if name == "glob" {
-        "{\"pattern\":\"*.rs\"}"
-    } else {
-        "{}"
-    }
+    let example: str = if name == "read" || name == "list" { "{\"path\":\"a.txt\"}" } else if name == "write" { "{\"path\":\"a.txt\",\"content\":\"hi\"}" }
+        else if name == "edit" { "{\"path\":\"a.txt\",\"old_text\":\"old\",\"new_text\":\"new\"}" } else { "{\"pattern\":\"foo\"}" }
     app.types.ToolResult {
         ok: false
         output: std.text.concat("arguments must be a JSON object, for example ", example)

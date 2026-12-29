@@ -150,7 +150,7 @@ static void reply(FILE *client, const char *body, int page, int known, int head)
     }
     if (*body) {
         kind = "text/event-stream";
-        content = strstr(body, TOOL_RESULT) || strstr(body, "function_call_output") || strstr(body, "was cut off") ? last_reply : first_reply;
+        content = strstr(body, TOOL_RESULT) || strstr(body, "function_call_output") || strstr(body, "\"type\":\"tool_result\"") || strstr(body, "was cut off") ? last_reply : first_reply;
     }
     if (*body && way == PIECES) {
         fprintf(client, "HTTP/1.1 103 Early Hints\r\nlink: </a>\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n");
@@ -775,6 +775,27 @@ static void own_check(void) {
     ask("own-check", "exec \"$TYP0\" ask --mode full --check 'echo looked; test -f done' 'work'",
         CALL("0", "bash", "{\\\"command\\\":\\\"[ -f half ] && touch done; touch half\\\"}") FINISH("tool_calls"), ANSWER, 1, "the model has to go on after a check that fails");
     check(strstr(last_request, "The check failed.") && strstr(last_request, "looked\\n[exit code 1]"), "it gets what the check printed", last_request);
+}
+
+/* Anthropic's own protocol, with its prompt cache. */
+static void messages(void) {
+#define BLOCK(index, block, delta) "data: {\"type\":\"content_block_start\",\"index\":" index ",\"content_block\":{" block "}}\n\n" \
+    "data: {\"type\":\"content_block_delta\",\"index\":" index ",\"delta\":{" delta "}}\n\n"
+#define STOP(index) "data: {\"type\":\"content_block_stop\",\"index\":" index "}\n\n"
+#define END(why) "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"" why "\"},\"usage\":{\"output_tokens\":7}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
+#define BEGIN "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":1000}}}\n\n"
+    ask("messages", "mkdir ~/.typ0; echo '{\"model\":\"corp/m\",\"providers\":{\"corp\":{\"base_url\":\"'$TYP0_BASE_URL'\",\"api_key\":\"sk-of-the-smoke-test\",\"api\":\"messages\"}}}' > ~/.typ0/config.json; "
+        "exec \"$TYP0\" ask --mode full --json 'write'",
+        BEGIN BLOCK("0", "\"type\":\"thinking\"", "\"thinking\":\"hm\"") "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"signature\":\"SEAL\"}}\n\n" STOP("0")
+        BLOCK("1", "\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"bash\"", "\"partial_json\":\"{\\\"command\\\":\\\"echo m-$((40 + 2))\\\"}\"") STOP("1") END("tool_use"),
+        BEGIN BLOCK("0", "\"type\":\"text\"", "\"text\":\"It is written.\"") STOP("0") END("end_turn"), 0, "a task over the Messages API");
+    check(strstr(last_request, "{\"type\":\"thinking\",\"thinking\":\"hm\",\"signature\":\"SEAL\"},{\"type\":\"tool_use\",\"id\":\"toolu_1\"") != NULL, "what the model thought goes back sealed", last_request);
+    check(strstr(last_request, "\"tool_use_id\":\"toolu_1\",\"content\":[{\"type\":\"text\",\"text\":\"m-42") != NULL, "with the result of its call", last_request);
+    check(strstr(seen, "\"input\":2010,\"output\":14,\"cached\":2000") != NULL, "and the cache counts", seen);
+#undef BLOCK
+#undef STOP
+#undef END
+#undef BEGIN
 }
 
 /* It ends while the call waits. */
@@ -1474,7 +1495,7 @@ static const struct {
     {"hostile", hostile},
 #endif
     {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
-    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
+    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"messages", messages}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
     {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
 };

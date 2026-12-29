@@ -3,7 +3,7 @@ namespace app.request
 
 /// How much of the request a server understands. Bare: only what every server must. Google wants its signatures back with the calls; Mistral
 /// sends the usage without being asked and does not know the option.
-@derive(Copy, Eq) pub enum Dialect { Gateway, OpenRouter, OpenAi, Google, Mistral, Bare }
+@derive(Copy, Eq) pub enum Dialect { Gateway, OpenRouter, OpenAi, Google, Mistral, Bare, Anthropic }
 
 pub struct Options {
     pub model: str
@@ -30,6 +30,10 @@ priv const CACHE_CONTROL: str = ",\"cache_control\":{\"type\":\"ephemeral\"}"
 pub fn body(mut out: std.bytes.Bytes, msgs: [app.types.Msg], o: Options) needs { std.sys.Fs, std.sys.Env } {
     if o.responses {
         app.responses.body(mut out, msgs, o)
+        return
+    }
+    if o.dialect == .Anthropic {
+        app.anthropic.body(mut out, msgs, o)
         return
     }
     let marks: bool = wants_marks(o)
@@ -189,7 +193,7 @@ priv fn write_call(mut out: std.bytes.Bytes, c: app.types.ToolCall, strict: bool
 priv fn write_content(mut out: std.bytes.Bytes, m: app.types.Msg, parts: bool, mark: bool, eyes: app.images.Eyes) needs { std.sys.Fs, std.sys.Env } {
     if parts || m.media.len() > 0 {
         out.push_byte('[')
-        if m.media.len() > 0 { app.images.push_parts(mut out, m, eyes, false) }
+        if m.media.len() > 0 { app.images.push_parts(mut out, m, eyes, false, false) }
         out.push_str(TEXT_PART)
         app.json.quote(mut out, m.text)
         if mark {

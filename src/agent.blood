@@ -898,13 +898,14 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
     let body = std.bytes.Bytes.new()
     app.request.body(mut body, a.msgs, opts)
     a.msgs.truncate(n)
-    a.sd.loose = other && !a.route.responses
+    a.sd.loose = other && !a.route.responses && !a.route.messages
+    a.sd.messages = a.route.messages
     a.sd.responses = a.route.responses
     a.offered = if other { opts.tools.clone() } else { "" }
     let headers = "${app.request.headers(a.route.key)}${a.route.headers}"
     // Both send the next step to the server that has this conversation in its cache.
     if lane.len() > 0 && (!other || a.route.is_openrouter()) { headers.push("x-session-id: $lane\n") }
-    let url = std.text.concat(a.route.base, if a.route.responses { "/responses" } else { "/chat/completions" })
+    let url = std.text.concat(a.route.base, if a.route.responses { "/responses" } else if a.route.messages { "/messages" } else { "/chat/completions" })
     a.net = a.route.open(url, headers, move body)
     return ""
 }
@@ -1011,7 +1012,7 @@ priv fn agent_merge_assistant(mut a: Agent, calls: Vec<app.types.ToolCall>) -> b
     for c in calls {
         merged.push(c.clone())
     }
-    let msg = app.types.Msg { role: .Assistant, text: text, reasoning: reasoning, sealed: a.stream_sealed.to_str() ?? "", calls: merged }
+    let msg = app.types.Msg { role: .Assistant, text: text, reasoning: reasoning, sealed: if prev.text.is_empty() { a.stream_sealed.to_str() ?? "" } else { "" }, calls: merged }
     try {
         std.Vec.set(mut a.msgs, n - 1u64, move msg)?
     } catch {
@@ -1154,16 +1155,12 @@ priv fn agent_call_of(c: CallItem) -> app.types.ToolCall {
     app.types.ToolCall { id: c.id.clone(), name: c.name.clone(), args: c.args.clone() }
 }
 
+priv const ACTS: [(str, app.types.Act); 10] = [("read", .Read), ("write", .Write), ("edit", .Edit), ("bash", .Run), ("job", .Run), ("grep", .Search), ("glob", .Search),
+    ("list", .List), ("fetch", .Fetch), ("search_web", .Fetch)]
+
 priv fn agent_act_of(name: str) -> app.types.Act {
-    if name == "read" { return .Read }
-    if name == "write" { return .Write }
-    if name == "edit" { return .Edit }
-    if name == "bash" { return .Run }
-    if name == "grep" || name == "glob" { return .Search }
-    if name == "list" { return .List }
-    if name == "fetch" || name == "search_web" { return .Fetch }
-    if name == "job" { return .Run }
-    return .Other
+    for a in ACTS { if a.0 == name { return a.1 } }
+    .Other
 }
 
 priv fn agent_interrupted_result(call: app.types.ToolCall) -> app.types.ToolResult {
@@ -1839,29 +1836,8 @@ priv fn agent_end_turn(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std
     }
 }
 
-priv fn agent_lower_byte(b: u8) -> u8 {
-    if b >= 'A' && b <= 'Z' { b + 32 } else { b }
-}
-
-priv fn agent_has_ci(text: str, needle: str) -> bool {
-    let n = needle.len()
-    if n == 0 || text.len() < n { return false }
-    let limit = text.len() - n + 1
-    for i in 0..limit {
-        let ok = true
-        for j in 0..n {
-            if agent_lower_byte(text.byte(i + j)) != agent_lower_byte(needle.byte(j)) {
-                ok = false
-                break
-            }
-        }
-        if ok { return true }
-    }
-    false
-}
-
 priv fn agent_too_long(text: str) -> bool {
-    for words in TOO_LONG { if agent_has_ci(text, words) { return true } }
+    for words in TOO_LONG { if app.permit.b_ci_has(text, words) { return true } }
     false
 }
 
@@ -1879,7 +1855,7 @@ priv fn agent_adapt(mut a: Agent, status: i32, text: str) -> bool {
 
 /// Whether a request was turned down for a picture or a PDF, or for its size.
 priv fn agent_blames_media(status: i32, text: str) -> bool {
-    status == 413 || (status == 400 || status == 422 || status == 500) && (agent_has_ci(text, "image") || agent_has_ci(text, "media") || agent_has_ci(text, "pdf") || agent_has_ci(text, "document"))
+    status == 413 || (status == 400 || status == 422 || status == 500) && (app.permit.b_ci_has(text, "image") || app.permit.b_ci_has(text, "media") || app.permit.b_ci_has(text, "pdf") || app.permit.b_ci_has(text, "document"))
 }
 
 /// The server says that the conversation is too long: makes it shorter and asks again. False when that is not it, or did not help.
@@ -1917,7 +1893,7 @@ priv fn agent_handle_status_error(mut a: Agent, mut out: Vec<Event>, status: i32
         return
     }
     // Claude's thoughts are bound to all that stood before them, and some of that may be shorter now.
-    let bound = status == 400 && agent_has_ci(text, "thinking") && a.msgs.any { m => !m.sealed.is_empty() }
+    let bound = status == 400 && app.permit.b_ci_has(text, "thinking") && a.msgs.any { m => !m.sealed.is_empty() }
     if bound { a.sealer = " " }
     if bound || agent_adapt(mut a, status, text) {
         let job = a.job

@@ -3,7 +3,7 @@
 namespace app.providers
 
 /// Name, what people call it, address, the variable with its key, how its keys begin, and the page that makes them. All of it is from the
-/// documentation of each; Google and xAI answer a wrong key with 400, and Anthropic's address caches no prompts and shows no thoughts.
+/// documentation of each; Google and xAI answer a wrong key with 400.
 priv const KNOWN: [str; 13] = [
     "openai|OpenAI|https://api.openai.com/v1|OPENAI_API_KEY|sk-proj-|platform.openai.com/api-keys",
     "anthropic|Anthropic|https://api.anthropic.com/v1|ANTHROPIC_API_KEY|sk-ant-|platform.claude.com/keys/api-keys",
@@ -41,6 +41,8 @@ pub struct Route {
     pub headers: str = ""
     /// It speaks the Responses API, not Chat Completions.
     pub responses: bool = false
+    /// It speaks Anthropic's Messages API.
+    pub messages: bool = false
     /// The server has refused `key`, which is the token of an account.
     pub refused: bool = false
     /// 0 when the config file does not say.
@@ -57,7 +59,7 @@ pub fn Route.is_openrouter(r: Route) -> bool { r.base.starts_with("https://openr
 
 /// What its requests look like; `bare` after it has refused one.
 pub fn Route.dialect(r: Route, bare: bool) -> app.request.Dialect {
-    if r.name.is_empty() { .Gateway } else if bare { .Bare } else if r.is_openrouter() { .OpenRouter }
+    if r.name.is_empty() { .Gateway } else if r.messages { .Anthropic } else if bare { .Bare } else if r.is_openrouter() { .OpenRouter }
         else if r.name == "google" { .Google } else if r.name == "mistral" { .Mistral } else { .OpenAi }
 }
 
@@ -194,7 +196,9 @@ pub fn server(c: app.config.Config, name: str) -> Route needs { std.sys.Fs, std.
         r.problem = "No API key for $name. Run /login $name to save one or set $env."
     }
     // OpenAI's newest models have tools only there.
-    r.responses = r.base == known(known_index("openai"), BASE) || (app.json.text_at(entry, "api") ?? "") == "responses"
+    let api = app.json.text_at(entry, "api") ?? ""
+    r.responses = r.base == known(known_index("openai"), BASE) || api == "responses"
+    r.messages = api == "messages" || (api != "chat" && r.base == known(known_index("anthropic"), BASE))
     r
 }
 
