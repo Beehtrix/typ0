@@ -57,6 +57,8 @@ const NOT_EMPTY: str = "Your last reply was empty. Go on with the task, or answe
 /// Around each token of a reply come some hundred bytes of JSON, so a long one takes far more than its text.
 const MAX_REPLY: u64 = 256 << 20
 const READ_BUF: u64 = 8192
+/// What Z.ai recommends. Without it these models can think up to the limit of the host, and pay for all of it.
+const GLM_OUTPUT: u64 = 65_536
 const THOUGHT_TAIL: u64 = 16 * 1024
 const READ_BATCHES: u64 = 64
 const FETCH_TEXT_MAX: u64 = 512 * 1024
@@ -795,7 +797,8 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
     if job == .Chat && a.hub.is_empty() {
         a.hub.push(app.mcp.Hub.new(a.cwd))
     }
-    let tools: str = if job == .Compact || !a.tools {
+    // A summary gets them too: without them the start of the request differs, and nothing of it comes from the cache.
+    let tools: str = if !a.tools {
         ""
     } else {
         let base = app.tools.schemas(!other || a.cfg.key.len() > 0)
@@ -811,9 +814,11 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
             base
         }
     }
+    let route_max = (!other || a.route.is_openrouter()) && a.route.model.starts_with("z-ai/glm-5")
     let opts = app.request.Options {
         model: a.route.model.clone(),
         // Twice nothing but thoughts: less of them is the only way on.
+        max_output: if route_max { GLM_OUTPUT } else { 0 },
         effort: if a.thinking > 1 && !a.cfg.effort.is_empty() { "low" } else { a.cfg.effort.clone() },
         tools: tools,
         dialect: a.route.dialect(a.bare),
@@ -1705,7 +1710,6 @@ priv fn agent_handle_chat_eof(mut a: Agent, mut out: Vec<Event>) needs { app.sys
     let saved = std.mem.take(mut a.calls)
     agent_reset_attempt(mut a)
     a.calls = agent_with_follow_ups(move saved)
-    a.fresh = false
     a.tools_ms = app.sys.C.now_ms()
     a.phase = .Tools
     a.tool_cursor = 0
@@ -2253,7 +2257,8 @@ priv fn agent_take_window(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.E
     agent_close_net(mut a)
     a.context = SMALL_WINDOW
     for m in app.models.parse(a.http_body.view_of(), a.route.name) {
-        if m.id == a.cfg.model && m.context > 0 { a.context = m.context }
+        // OpenRouter takes ids with an ending, such as :floor for the cheapest host, which its list does not have.
+        if m.context > 0 && (m.id == a.cfg.model || a.cfg.model.starts_with("${m.id}:")) { a.context = m.context }
     }
     a.http_body = std.bytes.Bytes.new()
     agent_next_step(mut a)

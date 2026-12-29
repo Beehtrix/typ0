@@ -46,7 +46,7 @@ pub fn request() -> str {
     """
 Summarize this conversation as a dense hand-over for another assistant that will continue the work.
 Cover, in order: the goal; the user's constraints in their own words; what was found out, with exact names, numbers and paths; decisions made and why; what was tried and did not work; files changed and why; the current state of the work, with what is checked and what is not; commands that matter; and the next steps.
-Keep it specific and compact, at most 2000 words. Reply with the summary only.
+Keep it specific and compact, at most 2000 words. Call no tool. Reply with the summary only.
 """
 }
 
