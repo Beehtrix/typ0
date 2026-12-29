@@ -38,9 +38,9 @@ typedef struct { u8 *at; u64 cap; } Block;
 #define STD(result, id, name, ...) result id(__VA_ARGS__) __asm__("blood$std." name); result id(__VA_ARGS__)
 // What the replaced functions looked like when this file was written; tools/shrink2.c stops the build when one of them has changed.
 #ifdef _WIN32
-const char digest[] __asm__("blood$digest") = "47c5892d5da9c51b";
+const char digest[] __asm__("blood$digest") = "6323cb84987ba2dc";
 #else
-const char digest[] __asm__("blood$digest") = "dc9c550e279dfe33";
+const char digest[] __asm__("blood$digest") = "89caeea940383504";
 #endif
 
 #define LENT __attribute__((noescape))  // a pointer the function does not keep
@@ -206,7 +206,7 @@ STD(void, vec_free, "rt.buf_free_sized", void *at, u64 cap, u64 item) { give(at,
 
 // Blood can keep a short text inside its header. Here no text is made that way, which saves the test at every place that reads one;
 // tools/shrink.blood removes those tests and stops the build when something still makes such a text.
-enum : u64 { BORROWED = 0xB000000000000000, NONE = 0xC000000000000000 };  // NONE: a str that is not there
+enum : u64 { BORROWED = 0xB000000000000000, NONE = ~0ull };  // NONE: a str that is not there
 
 // A new str from two pieces, with room for `cap` bytes.
 static void join_in(u64 cap, Buf *out, const u8 *a, u64 n, const u8 *b, u64 m) {
@@ -294,6 +294,7 @@ STD(u64, find, "bytes.find", LENT const u8 *at, u64 len, u64 from, u64 to, LENT 
     const u8 *hit = n ? memmem(at + from, to - from, what, n) : at + from;
     return hit ? (u64)(hit - at) : to;
 }
+STD(u64, find_part, "find_in_slice", LENT const u8 *at, u64 len, LENT const u8 *what, u64 n) { return find(at, len, 0, len, what, n); }
 #endif
 
 STD(u64, find_byte, "bytes.find_byte", LENT const u8 *at, u64 len, u64 from, u64 to, u8 c) {
@@ -363,7 +364,7 @@ static bool same(Text a, Text b) { return a.len == b.len && !memcmp(a.at, b.at, 
 STD(bool, str_same, "Eq_for_str", LENT const Buf *a, LENT const Buf *b) { return same(text_of(a), text_of(b)); }
 
 STD(bool, bytes_same, "bytes.eq", LENT const u8 *a, u64 n, LENT const u8 *b, u64 m) { return same((Text){a, n}, (Text){b, m}); }
-STD(bool, items_same, "slice_eq_nonempty_acb5a573", LENT const u8 *a, u64 n, LENT const u8 *b, u64 m) { return same((Text){a, n}, (Text){b, m}); }
+STD(bool, items_same, "slice_eq_nonempty_42295dad", LENT const u8 *a, u64 n, LENT const u8 *b, u64 m) { return same((Text){a, n}, (Text){b, m}); }
 
 static u8 lower(u8 c) { return c >= 'A' && c <= 'Z' ? c | 32 : c; }
 
@@ -452,6 +453,7 @@ STD(void, str_number, "text.parse_u64", Found *out, LENT const Buf *s) {
 STD(void, bytes_push_u64, "bytes.Bytes.push_u64", LENT Bytes *b, u64 n) { char buf[21]; Text t = digits(buf, n, false); add(b, t.at, t.len); }
 STD(void, bytes_push_i64, "bytes.Bytes.push_i64", LENT Bytes *b, int64_t n) { char buf[21]; Text t = digits(buf, MAGNITUDE(n), n < 0); add(b, t.at, t.len); }
 STD(void, str_push_u64, "text.push_u64", LENT Buf *s, u64 n) { char buf[21]; str_add(s, digits(buf, n, false)); }
+STD(void, builder_push_u64, "text.Builder.push_u64", LENT Buf *b, u64 n) { str_push_u64(b, n); }
 #ifndef _WIN32
 STD(void, str_push_i64, "text.push_i64", LENT Buf *s, int64_t n) { char buf[21]; str_add(s, digits(buf, MAGNITUDE(n), n < 0)); }
 #endif
@@ -779,16 +781,16 @@ STD(void, path_parent, "path.parent", Buf *out, LENT const Buf *path) {
 // ---- files. A method of std.sys.SystemFs is known by the start of its hash.
 
 typedef struct { Buf path; u8 kind; int code; } Failure;
-typedef struct { u64 size, changed_at, inode, inode_high, device, status_at; uint16_t mode; u8 kind; } Meta;
+typedef struct { u64 size, changed_at, inode, inode_high, device, status_at, links; uint16_t mode; u8 kind; } Meta;
 typedef struct { u8 failed; union { Buf text; u64 number; bool yes; int fd; Meta meta; Failure why; }; } Result;
 
-enum { NOT_FOUND, DENIED, EXISTS, NOT_DIR, IS_DIR, INVALID, OTHER, NOT_EMPTY, TIMED_OUT, BROKEN_PIPE, UNEXPECTED_END, WOULD_BLOCK };
+enum { NOT_FOUND, DENIED, EXISTS, NOT_DIR, IS_DIR, INVALID, OTHER, NOT_EMPTY, TIMED_OUT, BROKEN_PIPE, UNEXPECTED_END, WOULD_BLOCK, NOT_PERMITTED };
 enum { FILE_KIND, DIR_KIND, LINK_KIND, OTHER_KIND };
 enum : u64 { FILE_MAX = INT64_MAX, READ_STEP = 65536 };
 static const Buf no_text = {0, 0, 0};
 
 static u8 kind_of(int code) {
-    static const u8 known[][2] = {{ENOENT, NOT_FOUND}, {EPERM, DENIED}, {EACCES, DENIED}, {EEXIST, EXISTS}, {ENOTDIR, NOT_DIR}, {EISDIR, IS_DIR},
+    static const u8 known[][2] = {{ENOENT, NOT_FOUND}, {EPERM, NOT_PERMITTED}, {EACCES, DENIED}, {EEXIST, EXISTS}, {ENOTDIR, NOT_DIR}, {EISDIR, IS_DIR},
         {ENOTEMPTY, NOT_EMPTY}, {EINVAL, INVALID}, {ETIMEDOUT, TIMED_OUT}, {EPIPE, BROKEN_PIPE}, {EAGAIN, WOULD_BLOCK}};
     for (unsigned i = 0; i < sizeof known / 2; i++) if (known[i][0] == code) return known[i][1];
     return OTHER;
@@ -848,22 +850,23 @@ static void meta_of(Result *out, const struct stat *st) {
         .status_at = st->st_ctim.tv_sec * 1000000000ull + st->st_ctim.tv_nsec,
         .inode = st->st_ino,
         .device = (u64)st->st_dev,
+        .links = st->st_nlink,
         .mode = st->st_mode,
         .kind = mode_kind(st->st_mode),
     };
 }
 
-STD(void, fs_stat, "sys.SystemFs_5eab0f41", Result *out, LENT const Buf *path) {
+STD(void, fs_stat, "sys.SystemFs_cf7c839e", Result *out, LENT const Buf *path) {
     struct stat st;
     if (!fail(out, ON_PATH(text_of(path), lstat(name, &st)), path)) meta_of(out, &st);
 }
 
-STD(void, fs_stat_fd, "sys.SystemFs_542d2532", Result *out, LENT const int *fd) {
+STD(void, fs_stat_fd, "sys.SystemFs_850fc81a", Result *out, LENT const int *fd) {
     struct stat st;
     if (!fail(out, CODE(fstat(*fd, &st)), &no_text)) meta_of(out, &st);
 }
 
-STD(void, fs_exists, "sys.SystemFs_2bd03496", Result *out, LENT const Buf *path) {
+STD(void, fs_exists, "sys.SystemFs_187bce52", Result *out, LENT const Buf *path) {
     struct stat st;
     int code = ON_PATH(text_of(path), lstat(name, &st));
     bool none = code == ENOENT || code == ENOTDIR;
@@ -880,12 +883,12 @@ static void open_as(Result *out, Text path, u8 how, int mode) {
     if (!fail(out, fd < 0 ? errno : 0, &name)) out->fd = fd;
 }
 
-STD(void, fs_open, "sys.SystemFs_d3edc696", Result *out, LENT const Buf *path, u8 how) { open_as(out, text_of(path), how, 0644); }
-STD(void, fs_open_mode, "sys.SystemFs_18e07234", Result *out, LENT const Bytes *path, u8 how, int mode) { open_as(out, (Text){path->at, path->used}, how, mode); }
+STD(void, fs_open, "sys.SystemFs_723a315c", Result *out, LENT const Buf *path, u8 how) { open_as(out, text_of(path), how, 0644); }
+STD(void, fs_open_mode, "sys.SystemFs_d8d2c3b2", Result *out, LENT const Buf *path, u8 how, int mode) { open_as(out, text_of(path), how, mode); }
 
-STD(void, fs_close, "sys.SystemFs_c6cfcc3c", Result *out, int fd) { fail(out, close(fd) && errno != EINTR ? errno : 0, &no_text); }
+STD(void, fs_close, "sys.SystemFs_1b499c6b", Result *out, int fd) { fail(out, close(fd) && errno != EINTR ? errno : 0, &no_text); }
 
-STD(void, fs_lock, "sys.SystemFs_a8acf9e5", Result *out, LENT const int *fd, LENT const u8 *how) {
+STD(void, fs_lock, "sys.SystemFs_08e3bdb4", Result *out, LENT const int *fd, LENT const u8 *how) {
     static const int flags[] = {LOCK_SH, LOCK_SH | LOCK_NB, LOCK_EX, LOCK_EX | LOCK_NB, 0, 0, 0, 0, LOCK_UN};
     fail(out, CODE(flock(*fd, flags[*how])), &no_text);
 }
@@ -906,7 +909,7 @@ static int read_some(int fd, int64_t at, u64 len, Bytes *into, u64 *total) {
     return 0;
 }
 
-STD(void, fs_read_at, "sys.SystemFs_d5c485fd", Result *out, LENT const int *fd, u64 at, u64 len, LENT Bytes *into) {
+STD(void, fs_read_at, "sys.SystemFs_18358c5b", Result *out, LENT const int *fd, u64 at, u64 len, LENT Bytes *into) {
     u64 start = into->used, total = 0;
     int code = at > FILE_MAX || len > FILE_MAX - at ? EINVAL : read_some(*fd, at, len, into, &total);
     if (code) into->used = start;
@@ -924,15 +927,15 @@ static int read_file(const Buf *path, Bytes *into) {
     return code;
 }
 
-STD(void, fs_read_into, "sys.SystemFs_33c4080e", Result *out, LENT const Buf *path, LENT Bytes *into) { fail(out, read_file(path, into), path); }
+STD(void, fs_read_into, "sys.SystemFs_497b023f", Result *out, LENT const Buf *path, LENT Bytes *into) { fail(out, read_file(path, into), path); }
 
-STD(void, fs_read, "sys.SystemFs_0fc65ecf", Result *out, LENT const Buf *path) {
+STD(void, fs_read, "sys.SystemFs_5b332c31", Result *out, LENT const Buf *path) {
     Bytes b = {0, 0, 0, 0};
     if (fail(out, read_file(path, &b), path)) give(b.at, b.cap);
     else out->text = (Buf){b.at, b.used, b.cap};
 }
 
-STD(void, fs_read_text, "sys.SystemFs_bdad7e90", Result *out, LENT const Buf *path) {
+STD(void, fs_read_text, "sys.SystemFs_fc03f77e", Result *out, LENT const Buf *path) {
     Bytes b = {0, 0, 0, 0};
     if (fail(out, read_file(path, &b), path)) {
         give(b.at, b.cap);
@@ -985,9 +988,9 @@ static int write_out(int fd, int64_t at, const u8 *from, u64 len) {
     return 0;
 }
 
-STD(void, fs_write, "sys.SystemFs_43995c92", Result *out, LENT const int *fd, LENT const u8 *at, u64 len) { fail(out, write_out(*fd, -1, at, len), &no_text); }
+STD(void, fs_write, "sys.SystemFs_ada2bcd1", Result *out, LENT const int *fd, LENT const u8 *at, u64 len) { fail(out, write_out(*fd, -1, at, len), &no_text); }
 
-STD(void, fs_write_at, "sys.SystemFs_d54af2ab", Result *out, LENT const int *fd, u64 at, LENT const u8 *from, u64 len) {
+STD(void, fs_write_at, "sys.SystemFs_a05966bf", Result *out, LENT const int *fd, u64 at, LENT const u8 *from, u64 len) {
     int flags = fcntl(*fd, F_GETFL);
     bool wrong = at > FILE_MAX || len > FILE_MAX - at || flags < 0 || flags & O_APPEND;
     if (!fail(out, wrong ? EINVAL : write_out(*fd, at, from, len), &no_text)) out->number = len;
@@ -1000,15 +1003,15 @@ static int remove_at(Text path) {
     return second == ENOTDIR ? code : second;
 }
 
-STD(void, fs_remove, "sys.SystemFs_75694dd8", Result *out, LENT const Buf *path) { fail(out, remove_at(text_of(path)), path); }
-STD(void, fs_make_dir, "sys.SystemFs_e139afb6", Result *out, LENT const Buf *path, int mode) { fail(out, ON_PATH(text_of(path), mkdir(name, mode)), path); }
+STD(void, fs_remove, "sys.SystemFs_9e83395e", Result *out, LENT const Buf *path) { fail(out, remove_at(text_of(path)), path); }
+STD(void, fs_make_dir, "sys.SystemFs_62da3cf7", Result *out, LENT const Buf *path, int mode) { fail(out, ON_PATH(text_of(path), mkdir(name, mode)), path); }
 
 static int rename_to(Text from, Text to) {
     const char *old = c_path(from), *new = old ? c_path(to) : 0;
     return new ? CODE(rename(old, new)) : errno;
 }
 
-STD(void, fs_rename, "sys.SystemFs_999e6595", Result *out, LENT const Buf *from, LENT const Buf *to) { fail(out, rename_to(text_of(from), text_of(to)), from); }
+STD(void, fs_rename, "sys.SystemFs_443fa5af", Result *out, LENT const Buf *from, LENT const Buf *to) { fail(out, rename_to(text_of(from), text_of(to)), from); }
 
 typedef struct { u8 how; int64_t at; } When;  // 0: leave it, 1: now, 2: at so many nanoseconds
 
@@ -1018,13 +1021,13 @@ static struct timespec time_of(const When *w) {
     return (struct timespec){w->at / second - (rest < 0), rest < 0 ? rest + second : rest};
 }
 
-STD(void, fs_set_times, "sys.SystemFs_699d850a", Result *out, LENT const Buf *path, LENT const When *read, LENT const When *changed) {
+STD(void, fs_set_times, "sys.SystemFs_5d06db0c", Result *out, LENT const Buf *path, LENT const When *read, LENT const When *changed) {
     struct timespec times[2] = {time_of(read), time_of(changed)};
     fail(out, ON_PATH(text_of(path), utimensat(AT_FDCWD, name, times, 0)), path);
 }
 
 // mkdir -p; a link in the way counts as a folder.
-STD(void, fs_make_dirs, "sys.SystemFs_b8a0b028", Result *out, LENT const Buf *path) {
+STD(void, fs_make_dirs, "sys.SystemFs_5333a30d", Result *out, LENT const Buf *path) {
     Text t = text_of(path);
     int code = t.len ? 0 : EINVAL;
     for (u64 i = 1; i <= t.len && !code; i++) {
@@ -1041,7 +1044,7 @@ typedef struct { Buf name; u8 kind; bool hidden; } Entry;
 
 static int by_name(const void *a, const void *b) { return order(text_of(a), text_of(b)); }
 
-STD(void, fs_list, "sys.SystemFs_8ce22152", Result *out, LENT const Buf *path) {
+STD(void, fs_list, "sys.SystemFs_872edda0", Result *out, LENT const Buf *path) {
     const char *at = c_path(text_of(path));
     DIR *dir = at ? opendir(at) : 0;
     if (fail(out, dir ? 0 : errno, path)) return;
@@ -1070,7 +1073,7 @@ STD(void, fs_list, "sys.SystemFs_8ce22152", Result *out, LENT const Buf *path) {
 }
 
 // The real path, link by link. What is missing at the end stays as written; ".." is only taken behind a real folder.
-STD(void, fs_resolve, "sys.SystemFs_29efe89a", Result *out, LENT const Buf *path) {
+STD(void, fs_resolve, "sys.SystemFs_31371216", Result *out, LENT const Buf *path) {
     char link[4096];
     Text t = text_of(path);
     Bytes left = {0, 0, 0, 0}, real = {0, 0, 0, 0};  // still to walk, and walked
@@ -1227,22 +1230,22 @@ static void maybe_text(Buf *out, const char *s) {
     else *out = (Buf){0, 0, NONE};
 }
 
-STD(void, env_get, "sys.SystemEnv_9af78802", Buf *out, LENT const Buf *name) {
+STD(void, env_get, "sys.SystemEnv_b93bd149", Buf *out, LENT const Buf *name) {
     const char *key = c_path(text_of(name));
     maybe_text(out, key && !strchr(key, '=') ? getenv(key) : 0);
 }
 
-STD(void, arg_get, "sys.SystemEnv_fcb508b0", Buf *out, u64 i) {
+STD(void, arg_get, "sys.SystemEnv_1d2b37cb", Buf *out, u64 i) {
     *out = (Buf){0, 0, NONE};
     if (i + 1 < (u64)__blood_argc) str_lossy(out, (const u8 *)__blood_argv[i + 1], strlen(__blood_argv[i + 1]));
 }
 
 static const Buf named_out = {(u8 *)"<stdout>", 8, 0}, named_err = {(u8 *)"<stderr>", 8, 0}, named_in = {(u8 *)"<stdin>", 7, 0};
 
-STD(void, print, "sys.SystemStdio_37d0dc6e", Result *out, LENT const u8 *at, u64 len) { fail(out, write_out(1, -1, at, len), &named_out); }
-STD(void, print_err, "sys.SystemStdio_b948dbbe", Result *out, LENT const u8 *at, u64 len) { fail(out, write_out(2, -1, at, len), &named_err); }
+STD(void, print, "sys.SystemStdio_585bdf7b", Result *out, LENT const u8 *at, u64 len) { fail(out, write_out(1, -1, at, len), &named_out); }
+STD(void, print_err, "sys.SystemStdio_2e5f9b79", Result *out, LENT const u8 *at, u64 len) { fail(out, write_out(2, -1, at, len), &named_err); }
 
-STD(void, print_err_line, "sys.SystemStdio_998afc3c", LENT const Buf *line) {
+STD(void, print_err_line, "sys.SystemStdio_1bd4c016", LENT const Buf *line) {
     Text t = text_of(line);
     Bytes b = {0, 0, 0, 0};
     add(&b, t.at, t.len);
@@ -1251,7 +1254,7 @@ STD(void, print_err_line, "sys.SystemStdio_998afc3c", LENT const Buf *line) {
     give(b.at, b.cap);
 }
 
-STD(void, read_in, "sys.SystemStdio_86d901e6", Result *out, LENT Bytes *into) {
+STD(void, read_in, "sys.SystemStdio_6c3ca1cd", Result *out, LENT Bytes *into) {
     u8 *to = grow(into, READ_STEP);
     ssize_t n = RETRY(read(0, to, READ_STEP));
     into->used -= READ_STEP - (n > 0 ? n : 0);
@@ -1292,13 +1295,13 @@ static void from_wide(Buf *out, const U16 *value) {
     } else *out = (Buf){at, n - 1, cap};
 }
 
-STD(void, arg_get, "sys.SystemEnv_fcb508b0", Buf *out, u64 i) {
+STD(void, arg_get, "sys.SystemEnv_1d2b37cb", Buf *out, u64 i) {
     int n = *__p___argc();
     if (n > 1 && i < (u64)n - 1) from_wide(out, (*__p___wargv())[i + 1]);
     else *out = (Buf){0, 0, NONE};
 }
 
-STD(void, env_get, "sys.SystemEnv_9af78802", Buf *out, LENT const Buf *name) {
+STD(void, env_get, "sys.SystemEnv_b93bd149", Buf *out, LENT const Buf *name) {
     Text t = text_of(name);
     U16 key[256], local[512];
     *out = (Buf){0, 0, NONE};
@@ -1360,12 +1363,12 @@ STD(void, fs_read_limited, "fs_read_regular_bounded", Result *out, LENT const Bu
     disk(out, path, most, how == 2);
 }
 
-STD(void, fs_read, "sys.SystemFs_0fc65ecf", Result *out, LENT const Buf *path) {
+STD(void, fs_read, "sys.SystemFs_5b332c31", Result *out, LENT const Buf *path) {
     disk(out, path, 1 << 24, false);
     if (!out->failed) out->text = (Buf){out->bytes.at, out->bytes.used, out->bytes.cap};
 }
 
-STD(void, fs_read_text, "sys.SystemFs_bdad7e90", Result *out, LENT const Buf *path) {
+STD(void, fs_read_text, "sys.SystemFs_fc03f77e", Result *out, LENT const Buf *path) {
     fs_read(out, path);
     if (out->failed) return;
     u64 ok = valid(out->text.at, out->text.len);
@@ -1376,7 +1379,7 @@ STD(void, fs_read_text, "sys.SystemFs_bdad7e90", Result *out, LENT const Buf *pa
     }
 }
 
-STD(void, read_in, "sys.SystemStdio_f33d99a0", Result *out, LENT Bytes *into, u64 most) {
+STD(void, read_in, "sys.SystemStdio_caa1534a", Result *out, LENT Bytes *into, u64 most) {
     u64 h = GetStdHandle(-10);
     U32 mode, n = most > 8192 ? 8192 : most, got = 0;
     u8 *p = grow(into, n);
@@ -1402,7 +1405,7 @@ STD(void, read_in, "sys.SystemStdio_f33d99a0", Result *out, LENT Bytes *into, u6
     else { out->failed = 0; out->number = got; }
 }
 
-STD(bool, tty, "sys.SystemStdio_d706a50f", int fd) {
+STD(bool, tty, "sys.SystemStdio_a32f3cd1", int fd) {
     U32 mode;
     return GetConsoleMode(GetStdHandle(-10 - fd), &mode);
 }
@@ -1428,12 +1431,12 @@ static bool write_out(int fd, const u8 *at, u64 len) {
     return true;
 }
 
-STD(void, print, "sys.SystemStdio_37d0dc6e", Result *out, LENT const u8 *at, u64 len) {
+STD(void, print, "sys.SystemStdio_585bdf7b", Result *out, LENT const u8 *at, u64 len) {
     if (!write_out(1, at, len)) error(out, 0, GetLastError());
     else out->failed = 0;
 }
 
-STD(void, print_err_line, "sys.SystemStdio_998afc3c", LENT const Buf *line) {
+STD(void, print_err_line, "sys.SystemStdio_1bd4c016", LENT const Buf *line) {
     Text t = text_of(line);
     if (write_out(2, t.at, t.len)) write_out(2, (u8 *)"\n", 1);
 }

@@ -186,14 +186,14 @@ priv fn stub(header: str) -> Option<str> {
 priv fn runtime_stub(name: str) -> Option<str> {
     let result = match name {
         "rt_sanitize_flags" | "rt_sanitize_init" => "i64 6442450944",
-        "guard_read_knobs" => "{ i64, i64 } zeroinitializer",
+        "guard_read_knobs" | "rt_prof_init_env_with" => "{ i64, i64 } zeroinitializer",
         "rt_prof_try_late_init" | "rt_prof_retain_ptr" | "rt_guard_alloc" | "guard_ensure" | "guard_knobs_word" | "pool_env_limit"
             | "pool_env_limit_mt" => "i64 0",
         "pool_state" => "i32 0",
         "profile_process_exit" | "rt_prof_register_exit" | "rt_prof_init_retain_with" | "rt_prof_retain_slab_kept" | "rt_prof_record_alloc"
             | "rt_prof_record_site" | "rt_prof_live_alloc" | "rt_prof_live_free" | "prof_mark_incomplete" | "prof_table_insert_callers"
             | "lockdep_register_atfork" | "rt_guard_free" => "i8 0",
-        "rt_prof_init_env_with" | "rt_prof_init_env" | "lockdep_capture_env" | "lockdep_ensure_atfork_impl" | "rt_guard_holds"
+        "rt_prof_init_env" | "lockdep_capture_env" | "lockdep_ensure_atfork_impl" | "rt_guard_holds"
             | "host_multi_threaded" | "rt_scrub_enabled" | "rt_nocache_enabled" => "i1 false",
         _ => return .None,
     }
@@ -354,10 +354,11 @@ priv fn share_slot(body: str, branch: Match, n: str, mut edits: Vec<Edit>) {
 /// itself, and a shared function makes the test.
 priv fn own_in_place(body: str, mut edits: Vec<Edit>) fails { Unknown } {
     let at: u64 = 0
-    while move next_match(body, at, body.len(), "  %*cc = call ptr @__blood_buf_cow_t_*(ptr nonnull %*ct, i64 *, i64 *, ptr null)") is .Some(call) {
+    while move next_match(body, at, body.len(), "  %*cc = call ptr @__blood_buf_cow_t_*(ptr nonnull captures(none) %buf_cow_tmp, i64 *, i64 *, ptr null)") is .Some(call) {
         let id: view str = call.parts[0]
-        let header = next_match(body, call.to + 1, call.to + 2, "  %${id}cv = load { ptr, i64, i64 }, ptr %${id}ct, align 8") ?? new_shape(id)?
-        let items = next_match(body, header.to + 1, header.to + 2, "  %${id}cd = extractvalue { ptr, i64, i64 } %${id}cv, 0") ?? new_shape(id)?
+        let header = next_match(body, call.to + 1, call.to + 2, "  %${id}cv = load { ptr, i64, i64 }, ptr %buf_cow_tmp, align 8") ?? new_shape(id)?
+        let ends = next_match(body, header.to + 1, header.to + 2, "  call void @llvm.lifetime.end.p0(") ?? new_shape(id)?
+        let items = next_match(body, ends.to + 1, ends.to + 2, "  %${id}cd = extractvalue { ptr, i64, i64 } %${id}cv, 0") ?? new_shape(id)?
         let back = next_match(body, items.to + 1, items.to + 2, "  store { ptr, i64, i64 } %${id}cv, ptr *, align 8") ?? new_shape(id)?
         let vec: view str = back.parts[0]
         let old = definition(body, "%${id}ci_v0", "insertvalue { ptr, i64, i64 } poison, ptr *, 0") ?? new_shape(id)?
@@ -374,7 +375,7 @@ priv fn own_in_place(body: str, mut edits: Vec<Edit>) fails { Unknown } {
                 let tested = definition(body, "%${kind}sh_$n", "icmp eq i64 %$kind${n}_c, 0")
                 let on = next_match(body, back.to + 1, back.to + 2, "  br label %*") ?? new_shape(id)?
                 let joined = "phi ptr [ %$kind${n}_h, %* ], [ %${id}cd, %${kind}_cow_$n ]"
-                if before == body.len() || tested is .None || call.parts[3] != size || call.parts[4] != size
+                if before == body.len() || tested is .None || call.parts[2] != size || call.parts[3] != size
                     || !std.text.matches_at(body, before + 1 + branch.len(), "${on.parts[0]}, ") || !joins_only(body, on.parts[0], joined) {
                     let _ = new_shape(id)?
                 }
@@ -382,10 +383,10 @@ priv fn own_in_place(body: str, mut edits: Vec<Edit>) fails { Unknown } {
                 replace_line(mut edits, call, "  %${id}cd = call preserve_mostcc ptr @typ0_own_${call.parts[1]}(ptr nonnull $vec)\n")
             },
             _ => replace_line(mut edits, call,
-                "  %${id}cd = call ptr @__blood_buf_cow_t_${call.parts[1]}(ptr nonnull $vec, i64 ${call.parts[3]}, i64 ${call.parts[4]}, ptr null)\n"),
+                "  %${id}cd = call ptr @__blood_buf_cow_t_${call.parts[1]}(ptr nonnull $vec, i64 ${call.parts[2]}, i64 ${call.parts[3]}, ptr null)\n"),
         }
         at = back.to + 1
-        for line in [header, items, back] { replace_line(mut edits, line, "") }
+        for line in [header, ends, items, back] { replace_line(mut edits, line, "") }
     }
 }
 

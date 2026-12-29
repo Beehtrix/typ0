@@ -117,7 +117,7 @@ Time and memory are medians of 11 launches with fresh profiles on an Apple M3 Pr
 
 ## Build from source
 
-You'll need [Blood](https://blood-lang.org) 0.0.20 and LLVM 23. See [the Linux setup script](tools/ci/setup.sh) for system dependencies.
+You'll need [Blood](https://blood-lang.org) 0.0.26 and LLVM 23. See [the Linux setup script](tools/ci/setup.sh) for system dependencies.
 
 ```sh
 git clone https://github.com/galfrevn/typ0 && cd typ0
