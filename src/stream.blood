@@ -391,7 +391,10 @@ priv fn parse_choice(
             if reason.len() > 0 {
                 d.finished = true
                 settle(mut d, mut out)
-                out.push(.Finish(reason))
+                // Z.ai puts some errors here.
+                let outgrown = reason == "model_context_window_exceeded"
+                if outgrown { out.push(.Failed(reason.clone())) }
+                out.push(.Finish(if outgrown || reason == "network_error" { "error" } else if reason == "sensitive" { "content_filter" } else { reason }))
             }
         } else {
             s.skip()
@@ -753,23 +756,19 @@ priv fn parse_usage(mut s: Scan, src: [u8], mut priced: bool) -> Option<app.type
 }
 
 priv fn parse_stream_error(mut s: Scan, src: [u8], mut out: Vec<app.types.StreamEvent>) {
-    let n: u64 = src.len()
-    if s.at >= n { return }
-    if src[s.at] == '"' {
-        let msg: str = s.str()
-        if msg.len() > 0 { out.push(.Failed(msg)) }
-        return
-    }
-    if !s.enter('{') { return }
-    let msg: str = ""
-    loop {
-        let .Some(k) = s.next_key() else { break }
-        if key_is(src, k.0, k.1, "message") {
-            let m: str = s.value_str()
-            if m.len() > 0 { msg = m }
-        } else { s.skip() }
-    }
+    let from = s.at
+    s.skip()
+    let msg = if s.bad { "" } else { message_of(std.text.from_utf8_lossy(src[from..s.at])) }
     if msg.len() > 0 { out.push(.Failed(msg)) }
+}
+
+/// The message in the value of an "error". OpenRouter may only say that the provider failed; what that one said stands in `metadata.raw`.
+priv fn message_of(e: str) -> str {
+    if e.starts_with("\"") { return app.json.string_span(e, 0, e.len()) ?? "" }
+    let msg = app.json.text_at(e, "message") ?? ""
+    let raw = app.json.text_at(app.json.raw_at(e, "metadata"), "raw") ?? ""
+    let more = if raw.is_empty() { "" } else { error_detail(raw) }
+    if more.is_empty() || msg.contains(more) { msg } else { "$msg: $more" }
 }
 
 /// Readable text for a non-200 answer of `who`: status and the provider's message.
@@ -793,7 +792,7 @@ pub fn plain(text: str) -> str {
 /// In the code of the error when a ChatGPT plan is used up.
 pub const PLAN_LIMIT: str = "subscription_sharing_usage_limit_exceeded"
 
-priv fn no_credit(text: str) -> bool { text.contains("insufficient_quota") || text.contains("exceeded your current quota") }
+priv fn no_credit(text: str) -> bool { text.contains("insufficient_quota") || text.contains("exceeded your current quota") || text.contains("nsufficient balance") }
 
 /// Waiting does not help with these, unlike with a rate limit: nothing is left, or the gateway wants to be paid before it answers.
 pub fn hopeless(text: str) -> bool { no_credit(text) || text == app.chatgpt.LIMIT || text.contains("ree credits") || text.contains("No access to this model") }
@@ -810,44 +809,12 @@ priv fn status_lead(who: str, status: i32) -> str {
 }
 
 priv fn error_detail(body: [u8]) -> str {
-    let found: Option<str> = extract_message(body)
-    if found is .Some(msg) { return msg }
     let text = std.text.from_utf8_lossy(body)
+    let msg = message_of(app.json.raw_at(text, "error"))
+    if msg.is_empty() { msg = app.json.text_at(text, "message") ?? "" }
+    if !msg.is_empty() { return msg }
     if !text.trim_view().starts_with("<") { return text[0..text.floor_char_boundary(300)].clone() }
     // A page: only its title says something.
     let from = (text.find("<title>") ?? return "") + 7
     text[from..text.find_from("</title>", from) ?? return ""].clone()
-}
-
-priv fn extract_message(src: [u8]) -> Option<str> {
-    let s: Scan = Scan.start(src)
-    let n: u64 = src.len()
-    if s.at >= n || src[s.at] != '{' { return .None }
-    s.at += 1
-    let err_msg: Option<str> = .None
-    let top_msg: Option<str> = .None
-    let err_str: Option<str> = .None
-    loop {
-        let .Some(k) = s.next_key() else { break }
-        if key_is(src, k.0, k.1, "error") {
-            if s.at < n && src[s.at] == '"' {
-                err_str = .Some(s.str())
-            } else if s.enter('{') {
-                loop {
-                    let .Some(ek) = s.next_key() else { break }
-                    if key_is(src, ek.0, ek.1, "message") {
-                        let m: str = s.value_str()
-                        if m.len() > 0 { err_msg = .Some(m) }
-                    } else { s.skip() }
-                }
-            }
-        } else if key_is(src, k.0, k.1, "message") {
-            let m: str = s.value_str()
-            if m.len() > 0 { top_msg = .Some(m) }
-        } else { s.skip() }
-    }
-    if s.bad { return .None }
-    if err_msg.is_some() { return err_msg }
-    if top_msg.is_some() { return top_msg }
-    err_str
 }

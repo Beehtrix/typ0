@@ -762,6 +762,21 @@ static void repeats(void) {
     check(strstr(last_request, "your last 5 steps only repeated") != NULL, "the model heard of it before", results());
 }
 
+/* What models write by mistake or from habit. */
+static void habits(void) {
+    ask("habits", "exec \"$TYP0\" ask --mode full 'write'",
+        CALL("0", "Write", "{\\\"file_path\\\":\\\"f\\\",\\\"content\\\":\\\"a\\n\\\\d\\\"}") CALL("1", "bash", "{\\\"command\\\":\\\"cat f") FINISH("length"), ANSWER, 0, "a reply that is cut after a whole call");
+    check(strstr(last_request, "Wrote f") != NULL, "arguments with a raw line break, a bad escape and the names of another agent work", results());
+    check(strstr(last_request, "cut your reply inside one more call") != NULL, "the model hears of the call that was cut", results());
+}
+
+/* It ends while the call waits. */
+static void job_wait(void) {
+    ask("job-wait", "exec \"$TYP0\" ask --mode full 'wait'",
+        CALL("0", "job", "{\\\"action\\\":\\\"start\\\",\\\"command\\\":\\\"sleep 1; echo job-$((40 + 2))\\\"}") CALL("1", "job", "{\\\"action\\\":\\\"read\\\",\\\"id\\\":1,\\\"wait_ms\\\":20000}") FINISH("tool_calls"), ANSWER, 0, "a call waits for a job");
+    check(strstr(last_request, "job-42") != NULL, "the model gets its output", results());
+}
+
 /* macOS cannot poll it. */
 static void nowhere(void) { ask("nowhere", "exec \"$TYP0\" ask 'say hello' >/dev/null", ANSWER, ANSWER, 0, "an answer that goes to /dev/null is no failure"); }
 
@@ -1452,7 +1467,7 @@ static const struct {
     {"hostile", hostile},
 #endif
     {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
-    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"broken-edits", broken_edits}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
+    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
     {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
 };

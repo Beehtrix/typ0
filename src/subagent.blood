@@ -38,7 +38,8 @@ pub fn schema() -> str {
     r#"{"type":"function","function":{"name":"task","description":"Run parallel subagents for independent searches, reviews or changes in separate files. Give each task all paths and context.","parameters":{"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"prompt":{"type":"string"},"write":{"type":"boolean","description":"Allow file changes, default read only"}},"required":["title","prompt"]}},"model":{"type":"string"}},"required":["tasks"]}}}"#
 }
 
-pub fn Pool.start(mut p: Pool, args: str, cfg: app.config.Config, cwd: str) -> Option<str>
+/// The file changes of the agents go to `log`, as changes of the turn that starts them.
+pub fn Pool.start(mut p: Pool, args: str, cfg: app.config.Config, cwd: str, log: app.checkpoint.Log) -> Option<str>
 needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     if p.tasks.len() > 0 { return .Some("agents are already running; wait for them to finish") }
     let list: Vec<Task> = []
@@ -57,6 +58,7 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
         let c = app.config.Config { model: model.clone(), mode: if t.write && cfg.mode == .Auto { .Auto } else { .Ask }, sandbox: if cfg.mode == .Full { .Off } else { cfg.sandbox }, ..cfg.clone() }
         let ag = app.agent.Agent.new(move c, cwd, "")
         ag.reached = true
+        ag.undo.log = log.share(index + 1)
         ag.max_steps = MAX_STEPS
         let sys = common.clone()
         if !t.write {
@@ -69,11 +71,6 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
         index += 1
     }
     .None
-}
-
-/// The agents' file changes count as changes of the turn that started them.
-pub fn Pool.share(mut p: Pool, log: app.checkpoint.Log) {
-    for i in 0..p.agents.len() { p.agents[i].undo.log = log.share(i + 1) }
 }
 
 pub fn Pool.poll(mut p: Pool) -> Option<app.types.ToolResult>

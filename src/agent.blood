@@ -75,7 +75,14 @@ const SMALL_WINDOW: u64 = 128_000
 const MAX_PARALLEL: u64 = 8
 const PRINTED_BYTES: u64 = 600
 const POLL_SOON_MS: u64 = 50
+/// How long a command holds back a prompt of the user.
+const MOVE_MS: u64 = 10_000
 const LEFT: str = "\nWhat this command left running in the background was stopped with it. Start it with job, and with detach:true if it must go on after your answer."
+
+/// How servers say that a conversation is too long.
+const TOO_LONG: [str; 18] = ["context length", "context_length", "context window", "context_window", "maximum context", "prompt is too long",
+    "prompt too long", "maximum prompt length", "context size", "context limit", "input token count", "reduce the length", "maximum model length",
+    "model token limit", "exceeds max length", "input is too long", "range of input length", "allowed input length"]
 
 @derive(Copy, Eq) priv enum Job { None, Chat, Compact, Window }
 
@@ -104,6 +111,8 @@ priv struct ProcJob {
     limit_ms: u64 = 0
     pub parallel: bool = true
     pub timed_out: bool = false
+    /// At its deadline it goes on as a job.
+    moves: bool = false
     kind: app.sandbox.Kind = .Open
     offline: bool = false
     named: Vec<app.checkpoint.Named> = []
@@ -209,6 +218,8 @@ pub struct Agent {
     cuts: u64 = 0
     /// Goes with the next request only, as the user's words.
     nudge: str = ""
+    /// The last call of the reply was cut and left out.
+    dropped: bool = false
     /// Replies of this step that were nothing but thoughts.
     thinking: u64 = 0
     len_compacted: bool = false
@@ -283,6 +294,9 @@ pub struct Agent {
     mcp_trusted: bool = false
     mcp_approval: bool = false
     jobs: app.monitor.Jobs = app.monitor.Jobs.new()
+    /// The call that waits for a job, and until when.
+    wait_pos: i64 = -1
+    wait_until: u64 = 0
     job_notes: Vec<str> = []
     pool: u64 = 0
     task_pos: i64 = -1
@@ -310,6 +324,9 @@ pub fn Agent.blood_kind(a: Agent) -> app.bloodtype.Kind {
 pub fn Agent.submit(mut a: Agent, prompt: str) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     if a.phase != .Idle {
         a.queued.push(prompt.clone())
+        // The model hears of it soon, and the command goes on.
+        let now = app.sys.C.now_ms()
+        for j in mut a.proc_jobs { if j.moves { j.deadline_ms = std.num.min(j.deadline_ms, std.num.max(now, j.deadline_ms - j.limit_ms + MOVE_MS)) } }
         return
     }
     agent_prepare_turn(mut a)
@@ -367,6 +384,7 @@ pub fn Agent.poll(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.
     if !a.fetch_jobs.is_empty() { agent_poll_fetches(mut a, mut out) }
     agent_poll_mcp(mut a, mut out)
     agent_poll_tasks(mut a, mut out)
+    agent_poll_wait(mut a, mut out)
     match a.phase {
         .Idle => {}
         .Waiting => agent_poll_net(mut a, mut out),
@@ -554,7 +572,7 @@ pub fn Agent.task_rows(a: Agent, cols: u64) -> Vec<str> needs { app.sys.C } {
 
 /// How long `wait` may sleep: -1 when only an event can change anything.
 pub fn Agent.timeout_ms(a: Agent) -> i32 needs { app.sys.C } {
-    let idle = a.proc_jobs.len() == 0 && a.fetch_jobs.len() == 0 && a.mcp_pos < 0 && a.task_pos < 0
+    let idle = a.proc_jobs.len() == 0 && a.fetch_jobs.len() == 0 && a.mcp_pos < 0 && a.task_pos < 0 && a.wait_pos < 0
     let asking = a.phase == .Waiting || a.phase == .Streaming || a.phase == .Compacting
     if a.draining || a.cancel_pending || a.pending_fail.len() > 0 || (a.phase == .Tools && idle) ||
         (asking && (!a.net.is_open() || a.net.has_failed()) && !a.has_retry && !a.prep.busy()) { return 0 }
@@ -701,6 +719,7 @@ priv fn agent_reset_attempt(mut a: Agent) {
     a.decoded.clear()
     a.http_body.clear()
     a.mcp_pos = -1
+    a.wait_pos = -1
     a.mcp_approval = false
     a.ask_pos = -1
     a.ask_result = .None
@@ -822,6 +841,8 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
             base
         }
     }
+    // Subagents have no session of their own, and most of their prompt is the same.
+    let lane = if a.session.is_empty() { a.undo.log.session.clone() } else { a.session.clone() }
     let route_max = (!other || a.route.is_openrouter()) && a.route.model.starts_with("z-ai/glm-5")
     let opts = app.request.Options {
         model: a.route.model.clone(),
@@ -833,7 +854,7 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
         responses: a.route.responses,
         bare: a.bare,
         grouped: a.route.name == app.chatgpt.NAME,
-        session: a.session.clone(),
+        session: lane.clone(),
         echo: a.echo,
         // A summary is written from the text alone.
         eyes: if job == .Compact { app.images.Eyes { vision: false } } else { a.eyes.clone() },
@@ -850,7 +871,7 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
     a.offered = if other { opts.tools.clone() } else { "" }
     let headers = "${app.request.headers(a.route.key)}${a.route.headers}"
     // Both send the next step to the server that has this conversation in its cache.
-    if a.session.len() > 0 && (!other || a.route.is_openrouter()) { headers.push("x-session-id: ${a.session}\n") }
+    if lane.len() > 0 && (!other || a.route.is_openrouter()) { headers.push("x-session-id: $lane\n") }
     let url = std.text.concat(a.route.base, if a.route.responses { "/responses" } else { "/chat/completions" })
     a.net = a.route.open(url, headers, move body)
     return ""
@@ -1284,10 +1305,7 @@ priv fn agent_note_stale(mut a: Agent) needs { app.sys.C } {
     if a.stale >= STALE_END {
         a.stuck = "Stopped: the last ${a.stale} steps only repeated earlier calls, with the same results"
     } else if a.stale % STALE_NOTE == 0 {
-        let at = a.msgs.len() - 1
-        let text = std.mem.take(mut a.msgs[at].text)
-        text.push("\n\nNote: your last ${a.stale} steps only repeated earlier calls, with the same results. Try another way, wait in one command if you wait for something, or answer if the work is done.")
-        a.msgs[at].text = text
+        agent_add_note(mut a, "your last ${a.stale} steps only repeated earlier calls, with the same results. Try another way, wait in one command if you wait for something, or answer if the work is done.")
     }
 }
 
@@ -1431,7 +1449,14 @@ priv fn agent_process_events(mut a: Agent, mut out: Vec<Event>) -> bool needs { 
             .Finish(reason) => {
                 // The provider broke off: what came is only a part.
                 if reason == "error" { continue }
+                for c in mut a.calls { if c.name != "mcp" { c.args = app.repair.meant(c.args.clone()) } }
                 let cut = chat && reason == "length" && agent_cut_open(a)
+                if cut && a.calls.any({ c => app.json.is_object(c.args) }) {
+                    // The calls before it are whole.
+                    a.calls.retain { c => app.json.is_object(c.args) }
+                    a.dropped = true
+                    cut = false
+                }
                 if chat && !cut && reason != "content_filter" { agent_complete_open_calls(mut a, mut out) }
                 a.stream_finish = if cut { "cut call" } else { reason.clone() }
             }
@@ -1518,6 +1543,7 @@ priv fn agent_push_call(mut a: Agent, move item: CallItem) {
 priv fn agent_complete_open_calls(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     for i in 0..a.calls.len() {
         a.calls[i].complete = true
+        if a.calls[i].args.is_empty() { a.calls[i].args = "{}" }
     }
     let n = a.calls.len()
     for i in 0..n {
@@ -1758,12 +1784,8 @@ priv fn agent_has_ci(text: str, needle: str) -> bool {
 }
 
 priv fn agent_too_long(text: str) -> bool {
-    return agent_has_ci(text, "context length") || agent_has_ci(text, "context_length") ||
-        agent_has_ci(text, "context window") || agent_has_ci(text, "maximum context") ||
-        agent_has_ci(text, "prompt is too long") || agent_has_ci(text, "maximum prompt length") ||
-        agent_has_ci(text, "context size") || agent_has_ci(text, "context limit") || agent_has_ci(text, "input token count") ||
-        agent_has_ci(text, "reduce the length") || agent_has_ci(text, "maximum model length") || agent_has_ci(text, "model token limit") ||
-        agent_has_ci(text, "exceeds max length")
+    for words in TOO_LONG { if agent_has_ci(text, words) { return true } }
+    false
 }
 
 /// What to leave out or add after a refusal by a server that is not the gateway. False when it was tried already.
@@ -1817,7 +1839,10 @@ priv fn agent_handle_status_error(mut a: Agent, mut out: Vec<Event>, status: i32
         agent_reopen_job(mut a, mut out, .Chat)
         return
     }
-    if agent_adapt(mut a, status, text) {
+    // Claude's thoughts are bound to all that stood before them, and some of that may be shorter now.
+    let bound = status == 400 && agent_has_ci(text, "thinking") && a.msgs.any { m => !m.sealed.is_empty() }
+    if bound { a.sealer = " " }
+    if bound || agent_adapt(mut a, status, text) {
         let job = a.job
         agent_reopen_job(mut a, mut out, job)
         return
@@ -1904,7 +1929,7 @@ priv fn agent_poll_tools(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
             let r = saved
             agent_record_result(mut a, a.tool_cursor, mut r, mut out)
         }
-        if a.mcp_pos >= 0 || a.task_pos >= 0 { break }
+        if a.mcp_pos >= 0 || a.task_pos >= 0 || a.wait_pos >= 0 { break }
         if a.tool_cursor >= a.calls.len() { break }
         let pos = a.tool_cursor
         if a.calls[pos].done {
@@ -1951,6 +1976,8 @@ priv fn agent_poll_tools(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
             if a.phase == .Approval { return }
         } else if call.name == "task" {
             agent_start_task(mut a, pos, call, mut out)
+        } else if agent_waits(mut a, pos, call) {
+            agent_began(mut a, pos, call, mut out)
         } else if call.name == "ask_user" {
             agent_start_ask(mut a, pos, call, mut out)
             if a.phase == .Question { return }
@@ -1978,6 +2005,28 @@ priv fn agent_poll_tools(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
             agent_finish_tool_step(mut a, mut out)
         }
     }
+}
+
+/// Starts to wait when the call reads a job that runs and gives it time to end.
+priv fn agent_waits(mut a: Agent, pos: u64, call: app.types.ToolCall) -> bool needs { app.sys.C } {
+    let ms = if call.name == "job" { app.json.num_at(call.args, "wait_ms") ?? 0 } else { 0 }
+    if ms == 0 || !a.jobs.runs(app.json.num_at(call.args, "id") ?? 0) { return false }
+    a.wait_pos = pos.to_i64()
+    a.wait_until = app.sys.C.now_ms() + std.num.min(ms, 3_600_000)
+    true
+}
+
+/// The wait is over when a job has something to say, the user does, or the time is up.
+priv fn agent_poll_wait(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if a.wait_pos < 0 { return }
+    let _ = a.poll_jobs()
+    if a.job_notes.is_empty() && a.queued.is_empty() && app.sys.C.now_ms() < a.wait_until { return }
+    let pos = std.mem.replace(mut a.wait_pos, -1).to_u64()
+    let args = a.calls[pos].args.clone()
+    let r = app.types.ToolResult { ok: true, output: "", act: .Run, label: "Waited for a job" }
+    if a.jobs.runs(app.json.num_at(args, "id") ?? 0) { r.output = a.jobs.call(args).output }
+    for note in std.mem.take(mut a.job_notes) { r.output.push("${if r.output.is_empty() { "" } else { "\n" }}$note") }
+    agent_record_result(mut a, pos, mut r, mut out)
 }
 
 priv fn agent_start_ask(mut a: Agent, pos: u64, call: app.types.ToolCall, mut out: Vec<Event>)
@@ -2021,6 +2070,7 @@ priv fn agent_begin_bash(mut a: Agent, call: app.types.ToolCall, slot: u64, para
         deadline_ms: std.u64.saturating_add(now, timeout),
         limit_ms: timeout,
         parallel: parallel,
+        moves: !spec.own,
         kind: p.kind,
         offline: a.cfg.sandbox == .Offline,
         named: named,
@@ -2152,6 +2202,19 @@ priv fn agent_poll_procs(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
             j.output.push(a.buf[0..agent_clamp_len(n, READ_BUF)])
         }
         let code = app.sys.C.proc_exit(h)
+        if code == -1 && !eof && j.moves && now >= j.deadline_ms {
+            let job = a.jobs.adopt(h, j.command, j.kind, a.cwd, j.look.clone())
+            if job > 0 {
+                a.undo.named.append_move(j.named)
+                a.undo.log.miss("a command went on in the background", false)
+                let r = app.shell.finish(move j.output, j.command, 0, "")
+                app.shell.shorten(mut r, j.command, a.session, "bash-${a.step}")
+                r.label = "Job $job goes on: ${r.label[4..]}"
+                r.output.push("\n[The command still runs and goes on as job $job. That was its output so far. Wait for it with job read and wait_ms, or do something else meanwhile.]")
+                agent_record_result(mut a, slot, mut r, mut out)
+                continue
+            }
+        }
         if code == -1 && !j.timed_out && j.deadline_ms > 0 && now >= j.deadline_ms {
             app.sys.C.proc_kill(h)
             j.timed_out = true
@@ -2235,14 +2298,21 @@ priv fn agent_warn_of_limit(mut a: Agent) {
     let steps = a.max_steps > 10 && a.step >= a.max_steps / 5 * 4
     if !steps && (a.max_cost == 0 || a.used.cost < a.max_cost / 5 * 4) { return }
     a.warned = true
+    agent_add_note(mut a, "four fifths of what this task may use are gone. Finish with what you have now, then answer.")
+}
+
+/// Puts a word of ours behind the last result.
+@inline(never)
+priv fn agent_add_note(mut a: Agent, note: str) {
     let at = a.msgs.len() - 1
     let text = std.mem.take(mut a.msgs[at].text)
-    text.push("\n\nNote: four fifths of what this task may use are gone. Finish with what you have now, then answer.")
+    text.push("\n\nNote: $note")
     a.msgs[at].text = text
 }
 
 priv fn agent_finish_tool_step(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     agent_append_tool_results(mut a)
+    if std.mem.take(mut a.dropped) { agent_add_note(mut a, "the output limit cut your reply inside one more call, which did not run. Send it again in smaller parts.") }
     agent_note_stale(mut a)
     agent_warn_of_limit(mut a)
     agent_flush_job_notes(mut a)
@@ -2369,13 +2439,12 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
         agent_record_result(mut a, pos, mut r, mut out)
         return
     }
-    let why = std.hot.with_box_mut<app.subagent.Pool, Option<str>>(a.pool) { p => app.subagent.Pool.start(mut p, call.args.clone(), cfg, a.cwd.clone()) }
+    let why = std.hot.with_box_mut<app.subagent.Pool, Option<str>>(a.pool) { p => app.subagent.Pool.start(mut p, call.args.clone(), cfg, a.cwd.clone(), a.undo.log) }
     if why is .Some(err) {
         let r = agent_failed(.Other, err, "Tasks not started")
         agent_record_result(mut a, pos, mut r, mut out)
         return
     }
-    let _ = std.hot.with_box_mut<app.subagent.Pool, bool>(a.pool) { p => { app.subagent.Pool.share(mut p, a.undo.log); true } }
     agent_began(mut a, pos, call, mut out)
     a.task_pos = pos.to_i64()
     a.task_used = app.types.Usage {}

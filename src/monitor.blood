@@ -41,7 +41,7 @@ pub fn Jobs.count(j: Jobs) -> u64 {
 }
 
 pub fn schema() -> str {
-    r#"{"type":"function","function":{"name":"job","description":"Background jobs. They end with this session; detach:true lets a job go on after it, only for something the user wants left running, such as a server.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["start","list","read","stop"]},"command":{"type":"string"},"name":{"type":"string"},"until":{"type":"string"},"outside":{"type":"boolean"},"detach":{"type":"boolean"},"id":{"type":"integer"}},"required":["action"]}}}"#
+    r#"{"type":"function","function":{"name":"job","description":"Background jobs. They end with this session; detach:true lets a job go on after it, only for something the user wants left running, such as a server.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["start","list","read","stop"]},"command":{"type":"string"},"name":{"type":"string"},"until":{"type":"string"},"outside":{"type":"boolean"},"detach":{"type":"boolean"},"id":{"type":"integer"},"wait_ms":{"type":"integer","description":"With read: waits for the end of the job, at most this long"}},"required":["action"]}}}"#
 }
 
 priv fn job_error(move message: str) -> app.types.ToolResult {
@@ -124,6 +124,23 @@ pub fn Jobs.start(mut j: Jobs, args: str, cwd: str, kind: app.sandbox.Kind, fenc
         look: look,
     }
     tool_result(true, tagged(id, j.jobs[slot].name, " started"), .Run, "Started ${job_tag(id, app.picker.clean(j.jobs[slot].name))}")
+}
+
+/// Takes over a command that already runs. 0 when there is no room for it.
+pub fn Jobs.adopt(mut j: Jobs, handle: i32, command: str, kind: app.sandbox.Kind, cwd: str, move look: app.sandbox.Look) -> u64 {
+    for k in 0..MAX_JOBS {
+        if j.jobs[k].handle >= 0 { continue }
+        let id = j.next_id
+        j.next_id += 1
+        j.jobs[k] = Job { id: id, handle: handle, name: app.shell.one_line(command), command: command.clone(), kind: kind, cwd: cwd.clone(), look: look }
+        return id
+    }
+    0
+}
+
+pub fn Jobs.runs(j: Jobs, id: u64) -> bool {
+    for job in j.jobs { if job.handle >= 0 && job.id == id { return true } }
+    false
 }
 
 /// All that is kept of a job's output, for the screen.
