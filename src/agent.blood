@@ -86,6 +86,8 @@ const READ_BATCHES: u64 = 64
 const FETCH_TEXT_MAX: u64 = 512 * 1024
 const FETCH_RAW_MAX: u64 = 1024 * 1024
 const FETCH_TIMEOUT_MS: u64 = 20_000
+/// A model stands behind a search.
+const SEARCH_TIMEOUT_MS: u64 = 45_000
 const MAX_HOPS: u64 = 5
 const DEFAULT_BASH_TIMEOUT_MS: u64 = 120_000
 /// How long servers remember a conversation at least: Anthropic, then the others.
@@ -1092,7 +1094,7 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
     let tools: str = if !a.tools {
         ""
     } else {
-        let base = app.tools.schemas(!other || a.cfg.key.len() > 0)
+        let base = app.tools.schemas(app.websearch.searcher(a.cfg) is .Some(_))
         let extra = if !a.hub.is_empty() && app.mcp.Hub.any(a.hub[0]) { app.mcp.schema(a.hub[0]) } else { "" }
         if extra.len() > 0 && base.len() > 1 {
             let out = std.bytes.Bytes.with_capacity(base.len() + extra.len() + 2)
@@ -2628,7 +2630,7 @@ priv fn agent_look(a: Agent, kind: app.sandbox.Kind) -> app.sandbox.Look needs {
 }
 
 @inline(never)
-priv fn agent_begin_fetch(cfg: app.config.Config, call: app.types.ToolCall, slot: u64) -> Result<FetchJob, app.types.ToolResult> needs { app.sys.C } {
+priv fn agent_begin_fetch(cfg: app.config.Config, call: app.types.ToolCall, slot: u64) -> Result<FetchJob, app.types.ToolResult> needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let search = call.name == "search_web"
     let url = ""
     let body = std.bytes.Bytes.new()
@@ -2637,16 +2639,16 @@ priv fn agent_begin_fetch(cfg: app.config.Config, call: app.types.ToolCall, slot
     let failed = "Search failed"
     let why = "Could not search the web"
     if search {
-        // The search is the gateway's, whatever server the model is on.
+        let by = app.websearch.searcher(cfg) ?? return .Err(agent_failed(.Fetch, "No provider that is connected can search the web", failed))
         let model = if app.providers.name_of(cfg, cfg.model).is_empty() { cfg.model.clone() } else { SEARCH_MODEL }
-        match app.websearch.request(call.args, cfg.base) {
+        match if by.name.is_empty() { app.websearch.request(call.args, by.base) } else { app.websearch.ask_router(call.args, by.base) } {
             .Ok(pair) => {
                 url = pair.0.clone()
                 body = pair.1
             },
             .Err(e) => return .Err(agent_failed(.Fetch, e, failed)),
         }
-        headers = "${app.request.headers(cfg.key)}${app.websearch.headers(model)}"
+        headers = "${app.request.headers(by.key)}${if by.name.is_empty() { app.websearch.headers(model) } else { by.headers }}"
     } else {
         url = app.json.text_at(call.args, "url") ?? ""
         if !url.starts_with("http://") && !url.starts_with("https://") {
@@ -2661,7 +2663,7 @@ priv fn agent_begin_fetch(cfg: app.config.Config, call: app.types.ToolCall, slot
         slot: slot,
         net: app.net.open(url, headers, move body),
         host: host,
-        deadline_ms: std.u64.saturating_add(app.sys.C.now_ms(), FETCH_TIMEOUT_MS),
+        deadline_ms: std.u64.saturating_add(app.sys.C.now_ms(), if search { SEARCH_TIMEOUT_MS } else { FETCH_TIMEOUT_MS }),
         search: search,
         args: call.args.clone(),
         at: url,

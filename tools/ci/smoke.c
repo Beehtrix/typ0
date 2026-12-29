@@ -957,7 +957,8 @@ static void left(void) {
 }
 
 static const char *search_server(const char *path, const char *body, const char *key) {
-    (void)body, (void)key;
+    if (strstr(body, "openrouter:web_search") && strstr(path, "/chat/completions"))
+        return strcmp(key, "sk-or-of-the-smoke-test") ? "401 {}" : "200 {\"choices\":[{\"message\":{\"content\":\"done\",\"annotations\":[{\"type\":\"url_citation\",\"url_citation\":{\"url\":\"https://example.com/b\",\"title\":\"Another page\",\"content\":\"found-there\"}}]}}]}";
     if (strcmp(path, "/v4/ai/language-model")) return NULL;
     return "200 data: {\"type\":\"tool-result\",\"toolCallId\":\"s\",\"toolName\":\"perplexity_search\",\"result\":{\"results\":[{\"title\":\"A page\",\"url\":\"https://example.com/a\",\"snippet\":\"found-it\"}]}}\n\n"
            "data: {\"type\":\"text-delta\",\"id\":\"t\",\"delta\":\"What the model\"}\n\n";
@@ -970,6 +971,10 @@ static void web_search(void) {
     time_t from = time(NULL);
     ask("search", "exec \"$TYP0\" ask --mode full 'search'", CALL("0", "search_web", "{\\\"query\\\":\\\"a page\\\"}") FINISH("tool_calls"), ANSWER, 0, "a task searches the web");
     check(strstr(last_request, "found-it") && time(NULL) - from < 10, "the results count as soon as they are in", results());
+    way = 0;
+    ask("search-router", "mkdir ~/.typ0; echo '{\"api_key\":\"vck_a-key-that-is-not-for-this\",\"model\":\"openrouter/a/b\",\"providers\":{\"openrouter\":{\"base_url\":\"'$TYP0_BASE_URL'\",\"api_key\":\"sk-or-of-the-smoke-test\"}}}' > ~/.typ0/config.json; exec \"$TYP0\" ask --mode full 'search'",
+        CALL("0", "search_web", "{\\\"query\\\":\\\"a page\\\"}") FINISH("tool_calls"), ANSWER, 0, "a model of OpenRouter searches the web");
+    check(strstr(last_request, "found-there") != NULL, "OpenRouter does it, and not the gateway", results());
     account = NULL;
 }
 
@@ -1180,7 +1185,7 @@ static void late_key(void) {
     usleep(500000);
     type(fd, "\25/login\r");
     usleep(300000);
-    type(fd, "abc");
+    type(fd, "sk-abc");
     check(shows(fd, "***", 5), "a window of 20 by 6 shows that something is typed", seen);
     type(fd, "\33");
     usleep(200000);
@@ -1525,6 +1530,14 @@ static void sign_in(void) {
     pid_t pid = open_session("login", "", &fd);
     type(fd, "/login\r");
     check(shows(fd, "Another OpenAI-compatible server", 5), "/login shows the providers", seen);
+    type(fd, "openr");
+    usleep(300000);
+    type(fd, "\r");
+    check(shows(fd, "API key for OpenRouter", 5), "what is typed there finds a provider", seen);
+    type(fd, "\33");
+    usleep(600000);
+    type(fd, "/login\r");
+    check(shows(fd, "Another OpenAI-compatible server", 5), "the list opens again", seen);
     type(fd, "sk-smoke\r");
     check(shows(fd, "key saved", 10) && !strstr(seen, "sk-smoke"), "the key is saved and not shown", seen);
     type(fd, "\33[A");

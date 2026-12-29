@@ -238,7 +238,7 @@ priv fn app_ready(mut ui: App) -> bool needs { std.sys.Fs, std.sys.Env } {
 @inline(never)
 priv fn app_open_providers(mut ui: App) needs { std.sys.Fs, std.sys.Env } {
     ui.login = false
-    app_show_menu(mut ui, "connect a provider", app.login.items(ui.a.cfg), "↑↓ navigate    enter choose    esc not now", 14, MENU_LOGIN)
+    app_show_menu(mut ui, "connect a provider", app.login.items(ui.a.cfg), "type a name or paste a key    ↑↓ navigate    enter choose    esc not now", 14, MENU_LOGIN)
     ui.paint_dirty = true
 }
 
@@ -2430,15 +2430,35 @@ priv fn app_handle_menu_key(mut ui: App, k: app.keys.Key, now: u64) needs { app.
     if app_sessions_key(mut ui, k) { return }
     let typed = ui.menu_kind == MENU_SLASH || ui.menu_kind == MENU_FILES
     if ui.menu_kind == MENU_LOGIN && k is .Text(_) | .Paste(_) {
-        // It may be a key, which must not show: the question for its provider takes it, or for the one that is chosen.
-        let name = if app_picked(ui) is .Some(item) && !app.providers.is_local(item.value) { item.value.clone() } else { "" }
         let typed = match k {
-            .Text(t) | .Paste(t) => t.trim(),
+            .Text(t) | .Paste(t) => t.clone(),
             _ => "",
         }
-        if app.providers.owner("", typed) is .Some(owner) { name = owner }
-        app_ask_key(mut ui, app.login.Account { name: name })
-        app_login_key(mut ui, k, now)
+        let before = ui.menu.filter.clone()
+        let picked = if app_picked(ui) is .Some(item) && !app.providers.is_local(item.value) { item.value.clone() } else { "" }
+        let all = "$before$typed"
+        let owner = app.providers.owner("", all.trim())
+        if before.is_empty() && typed.starts_with("/") {
+            // A command after all.
+            app_close_menu(mut ui)
+            app_handle_composer_key(mut ui, k, now)
+            return
+        }
+        ui.menu.set_filter(all)
+        ui.paint_dirty = true
+        // The name of a provider finds it. A key must not show: the question for its provider takes it, or for the one that is chosen.
+        if owner is .None && !all.starts_with("sk-") && all.len() < 20 && (k is .Text(_) || !ui.menu.matches().is_empty()) { return }
+        app_ask_key(mut ui, app.login.Account { name: owner ?? picked })
+        app_login_key(mut ui, .Paste(all), now)
+        return
+    }
+    if ui.menu_kind == MENU_LOGIN && k is .Enter && !ui.menu.filter.is_empty() && app_picked(ui) is .None {
+        // Nobody has that name. A sentence is a prompt, which waits for the key.
+        if ui.menu.filter.trim().contains(" ") {
+            let line = std.mem.take(mut ui.menu.filter)
+            app_close_menu(mut ui)
+            app_run_line(mut ui, line, now)
+        }
         return
     }
     if k is .Esc {

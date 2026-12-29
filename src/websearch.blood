@@ -1,4 +1,4 @@
-/// Web search through the gateway language-model worker.
+/// Web search by the AI Gateway or by OpenRouter, whichever the user has a key for. Each runs it as a tool of a small model.
 namespace app.websearch
 
 priv const ENDPOINT: str = "/v4/ai/language-model"
@@ -10,7 +10,34 @@ priv const MAX_ERROR: u64 = 400
 priv const REQUEST_CAP: u64 = 1024
 priv const RESULT_CAP: u64 = 2048
 priv const ERROR_CAP: u64 = 128
-priv const KEYS: [str; 4] = ["\"results\"", "\"sources\"", "\"data\"", "\"response\""]
+priv const KEYS: [str; 5] = ["\"annotations\"", "\"results\"", "\"sources\"", "\"data\"", "\"response\""]
+priv const ROUTER: str = "openrouter"
+priv const ROUTER_MODEL: str = "deepseek/deepseek-v4.1-flash"
+
+/// Who searches: the server of the model where it can, else one that has a key. None when nobody can.
+pub fn searcher(c: app.config.Config) -> Option<app.providers.Route> needs { std.sys.Fs, std.sys.Env } {
+    let of = app.providers.name_of(c, c.model)
+    let router = app.providers.server(c, ROUTER)
+    if router.problem.is_empty() && (of == ROUTER || (!of.is_empty() && c.key.is_empty())) { return .Some(router) }
+    if of.is_empty() || !c.key.is_empty() { .Some(app.providers.Route { base: c.base.clone(), key: c.key.clone() }) } else { .None }
+}
+
+/// The request to OpenRouter: address and body.
+pub fn ask_router(args: str, base: str) -> Result<(str, std.bytes.Bytes), str> {
+    let q = (app.json.text_at(args, "query") ?? "").trim()
+    if q.is_empty() { return .Err("missing query") }
+    let recent = app.json.text_at(args, "recent") ?? ""
+    if !recent.is_empty() { q.push("\n(from the last $recent)") }
+    let b = std.bytes.Bytes.with_capacity(REQUEST_CAP)
+    b.push_str("{\"model\":\"$ROUTER_MODEL\",\"max_tokens\":2048,\"messages\":[{\"role\":\"system\",\"content\":\"Search the web once for what the user writes, with these words. Then answer only: done.\"},{\"role\":\"user\",\"content\":")
+    app.json.quote(mut b, q)
+    let n = std.num.min(std.num.max(app.json.num_at(args, "max") ?? MAX_RESULTS, 1), MAX_RESULTS)
+    b.push_str("}],\"tools\":[{\"type\":\"openrouter:web_search\",\"parameters\":{\"max_uses\":1,\"max_results\":$n")
+    let domains = app.json.raw_at(args, "domains")
+    if domains.len() > 2 && domains.starts_with("[") { b.push_str(",\"allowed_domains\":$domains") }
+    b.push_str("}}]}")
+    .Ok(("$base/chat/completions", b))
+}
 
 /// Extra headers of the gateway's own protocol, which carries the search tool.
 pub fn headers(model: str) -> str {
@@ -170,6 +197,8 @@ priv fn clip(s: str, n: u64) -> str {
 
 priv fn emit_item(b: [u8], s: u64, e: u64, mut out: std.bytes.Bytes, mut count: u64) {
     let o = std.text.from_utf8_lossy(b[s..e])
+    let cited = app.json.raw_at(o, "url_citation")
+    if !cited.is_empty() { o = cited }
     let url = app.json.text_at(o, "url") ?? ""
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return
@@ -179,7 +208,7 @@ priv fn emit_item(b: [u8], s: u64, e: u64, mut out: std.bytes.Bytes, mut count: 
     out.push_str(clip(app.json.text_at(o, "title") ?? url, MAX_TITLE))
     out.push_str("\n   URL: ")
     out.push_str(url)
-    let sn = app.json.text_at(o, "snippet") ?? ""
+    let sn = app.text.clean(app.json.text_at(o, "snippet") ?? (app.json.text_at(o, "content") ?? ""), " ")
     if !sn.is_empty() {
         out.push_str("\n   ")
         out.push_str(clip(sn, MAX_SNIPPET))
