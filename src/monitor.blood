@@ -21,9 +21,13 @@ priv struct Job {
     kind: app.sandbox.Kind = .Open
     cwd: str = ""
     look: app.sandbox.Look = app.sandbox.Look {}
+    /// The model waits for what it says.
+    awaited: bool = false
 }
 
 pub struct Jobs {
+    /// One that was awaited has ended.
+    pub news: bool = false
     jobs: [Job; 6] = [Job{}, Job{}, Job{}, Job{}, Job{}, Job{}]
     next_id: u64 = 1u64
 }
@@ -132,10 +136,16 @@ pub fn Jobs.adopt(mut j: Jobs, handle: i32, command: str, kind: app.sandbox.Kind
         if j.jobs[k].handle >= 0 { continue }
         let id = j.next_id
         j.next_id += 1
-        j.jobs[k] = Job { id: id, handle: handle, name: app.shell.one_line(command), command: command.clone(), kind: kind, cwd: cwd.clone(), look: look }
+        j.jobs[k] = Job { id: id, handle: handle, name: app.shell.one_line(command), command: command.clone(), kind: kind, cwd: cwd.clone(), look: look, awaited: true }
         return id
     }
     0
+}
+
+/// Nobody waits for them any more.
+pub fn Jobs.forget(mut j: Jobs) {
+    j.news = false
+    for k in 0..MAX_JOBS { j.jobs[k].awaited = false }
 }
 
 pub fn Jobs.runs(j: Jobs, id: u64) -> bool {
@@ -244,6 +254,7 @@ pub fn Jobs.poll(mut j: Jobs) -> Vec<str> needs { app.sys.C, std.sys.Fs } {
             }
             out.push(j.jobs[k].look.mend(true))
             notes.push(out)
+            if j.jobs[k].awaited { j.news = true }
             app.sys.C.proc_close(handle)
             j.jobs[k] = Job{}
         }

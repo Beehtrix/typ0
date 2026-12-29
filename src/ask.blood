@@ -12,8 +12,6 @@ priv const NO_FIT: u8 = 6
 priv const INTERRUPTED: u8 = 130
 /// How often the model may try again when its answer does not fit the schema.
 priv const REPAIRS: u64 = 2
-/// How often it goes on after a failed --check.
-priv const CHECKS: u64 = 3
 /// A task of this many bytes has requirements that are easy to miss; one that is much longer is not repeated.
 priv const LONG_TASK: u64 = 1000
 priv const HUGE_TASK: u64 = 12_000
@@ -33,7 +31,6 @@ priv struct Run {
     /// The answer as JSON, with --schema.
     value: str = ""
     repairs: u64 = 0
-    checks: u64 = 0
     reviewed: bool = false
     steps: u64 = 0
     tries: u64 = 0
@@ -105,6 +102,7 @@ priv fn prompt(mut x: Run) -> Result<str, str> needs { app.sys.C, std.sys.Fs, st
     x.agent.single = true
     x.agent.save = x.args.save
     x.agent.max_cost = x.args.max_cost
+    x.agent.check = x.args.check.clone()
     if x.args.max_steps > 0 { x.agent.max_steps = x.args.max_steps }
     let schema = ""
     if !x.args.schema.is_empty() {
@@ -191,7 +189,7 @@ priv fn Run.step(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env,
         }
     }
     x.speak(mut spoken)
-    if !ended || x.review() || x.fails() { return true }
+    if !ended || x.review() { return true }
     x.code == 0 && !x.schema.is_empty() && x.repair()
 }
 
@@ -210,44 +208,6 @@ priv fn Run.review(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.En
     let ask = REVIEW.clone()
     if task.len() <= HUGE_TASK { ask.push("\n\n<task>\n$task\n</task>") }
     x.again(ask)
-    true
-}
-
-/// Runs the user's check of the work. True when it fails and the model has to go on.
-priv fn Run.fails(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    if x.args.check.is_empty() || x.code != 0 { return false }
-    x.say(std.text.from_utf8_lossy(x.text.view_of()).trim_end())
-    x.say("$$ ${x.args.check}")
-    let cfg = x.agent.cfg.clone()
-    // The model may have changed what it runs.
-    let h = app.sys.C.proc_spawn_in(x.args.check, x.agent.cwd, if cfg.mode == .Full { "" } else { app.sandbox.Box.new(cfg, x.agent.cwd).fence(.Work) })
-    let all = app.shell.Output.new()
-    let buf: [u8; 4096] = [0; 4096]
-    let n: i64 = if h < 0 { -1 } else { 0 }
-    while n >= 0 {
-        let now = app.sys.C.now_ms()
-        if now >= x.end_ms { x.stop(MAX_TIME, "Stopped after ${x.args.max_ms / 1000} seconds") }
-        if (app.sys.C.wait(std.num.min(x.end_ms - std.num.min(now, x.end_ms), 1000).to_i32()) & app.sys.EV_QUIT) != 0 { x.stop(INTERRUPTED, "Interrupted") }
-        if x.code != 0 { break }
-        n = 1
-        while n > 0 {
-            n = app.sys.C.proc_read(h, mut buf)
-            if n > 0 { all.push(buf[0..n.to_u64()]) }
-        }
-    }
-    let status = app.sys.C.proc_exit(h)
-    app.sys.C.proc_close(h)
-    if status == 0 || x.code != 0 { return false }
-    let r = app.shell.finish(move all, x.args.check, status, "")
-    app.shell.shorten(mut r, x.args.check, x.agent.session, "check")
-    x.say(r.output)
-    if x.checks == CHECKS || x.agent.max_steps <= x.agent.step {
-        x.code = FAILED
-        x.error = "The check still fails: ${x.args.check}"
-        return false
-    }
-    x.checks += 1
-    x.again("The check failed. Find the cause and repair it; do not weaken the check.\n\n$$ ${x.args.check}\n${r.output}")
     true
 }
 
@@ -307,7 +267,8 @@ priv fn Run.tool_done(mut x: Run, r: app.types.ToolResult) needs { app.sys.C, st
     }
     // What the model said before the calls was not the answer.
     if !x.text.is_empty() { x.say(std.text.from_utf8_lossy(x.text.view_of()).trim_end()) }
-    x.text.clear()
+    // But before a check that succeeds, it was.
+    if !r.ok || r.id != app.agent.CHECK { x.text.clear() }
     let label = app.permit.visible(app.style.plain(r.label))
     if label.starts_with("Declined ") && r.tool != "remember" { label.push("; --mode full allows tool calls") }
     std.sys.Stdio.eprintln(if x.styled { app.style.paint(if r.ok { app.style.DIM } else { app.style.RED }, label) } else { label })

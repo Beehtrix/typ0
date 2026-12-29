@@ -1543,6 +1543,10 @@ priv fn app_go_on(mut ui: App, now: u64) needs { app.sys.C, std.sys.Fs, std.sys.
     if !ui.stuck || !app_ready(mut ui) { return }
     ui.stuck = false
     ui.a.go_on()
+    app_turn_starts(mut ui, now)
+}
+
+priv fn app_turn_starts(mut ui: App, now: u64) {
     ui.turn_started_ms = now
     ui.turn_results.clear()
 }
@@ -1959,6 +1963,10 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         }
         .Race => { app_aside(mut ui, "race $rest", now) }
         .Doctor => { app_aside(mut ui, "doctor", now) }
+        .Check => {
+            ui.a.check = rest.clone()
+            app_notice_block(mut ui, if rest.is_empty() { "No check. Name a command that must succeed before a turn with changes ends: /check npm test" } else { "Turns with changes go on until this succeeds: $rest" }, false)
+        }
         .Remember => {
             if rest.is_empty() {
                 app_notice_block(mut ui, "Say it on the same line: /remember Use tabs in Go files", false)
@@ -3056,6 +3064,7 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 ui.paint_dirty = true
             }
         }
+        if ui.a.wake() { app_turn_starts(mut ui, now2) }
         let events: Vec<app.agent.Event> = []
         ui.a.poll(mut events)
         if ui.a.looking { ui.paint_dirty = true }
