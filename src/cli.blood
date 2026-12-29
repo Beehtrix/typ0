@@ -1,7 +1,7 @@
 /// Command line arguments.
 namespace app.cli
 
-pub enum Action { Tui, Ask, Fleet, Commit, Pr, Help, Version, Login, Models, Sessions, Acp, Upgrade, Doctor, Bad(str) }
+pub enum Action { Tui, Ask, Fleet, Review, Commit, Pr, Help, Version, Login, Models, Sessions, Acp, Upgrade, Doctor, Bad(str) }
 
 pub struct Args {
     pub action: Action = .Tui
@@ -52,6 +52,8 @@ priv const HELP: str = r#"usage:
   ask [prompt...]         run one request; piped text joins the prompt as data
   each <prompt>           run one agent for every line of piped text; each --help says more
   race <prompt>           several tries at once in copies, the first that passes a check wins
+  review [what]           agents look for bugs in a change and others refute them; what: nothing for the work
+                          since the default branch, uncommitted, a commit, a branch, a range or a path
   commit                  commit what is staged with a message in the style of the history
   pr [context]            push this branch and create its pull request after a yes
   login [provider] [key]  connect Vercel, OpenAI, Anthropic, Ollama and others; alone it shows the list;
@@ -79,7 +81,7 @@ options:
 options of ask:
       --json              print one JSON object with the answer, tool calls, files, usage and cost
       --json-stream       print events as JSON lines while it works; the last line is that object
-      --schema <file>     the answer must be JSON that fits this JSON Schema
+      --schema <file>     the answer must be JSON that fits this JSON Schema; also for each
       --check <command>   done when this succeeds; when it fails, the model reads its output and goes on
       --max-steps <n>     stop after n requests to the model
       --max-cost <usd>    stop once this much is spent, like 0.10
@@ -94,7 +96,7 @@ options of commit and pr:
       --draft             create it as a draft
 
 exit codes: 0 done, 1 failed, 2 wrong usage, 3 --max-steps, 4 --max-cost, 5 --max-time,
-6 the answer does not fit --schema, 130 interrupted.
+6 the answer does not fit --schema, 7 review found something important, 130 interrupted.
 
 A prompt is one or more words; quote it to keep it together. ask reads standard input when it
 is piped; without a prompt that text is the prompt. A last word "-" waits for slow input.
@@ -112,12 +114,18 @@ priv const NAMES: [str; 42] = [
 priv const RESUME: u64 = 17
 priv const VALUES: u64 = 19
 /// Which commands know the option: 'k' ask, 'f' each and race, 'b' both, 'c' commit, 'p' pr, 'l' login, ' ' the others too.
-priv const KNOWN_BY: str = "          kkbffpf         cpllkkbbbffffff "
+priv const KNOWN_BY: str = "          kkbffpf         cpllbkbbbffffff "
 
-priv const COMMANDS: [str; 13] = ["ask", "each", "race", "commit", "pr", "login", "models", "sessions", "acp", "upgrade", "doctor", "help", "version"]
+priv const COMMANDS: [str; 14] = ["ask", "each", "race", "review", "commit", "pr", "login", "models", "sessions", "acp", "upgrade", "doctor", "help", "version"]
 
 pub fn parse(argv: Vec<str>) -> Args {
     let a = Args {}
+    let why = read(mut a, argv)
+    if why.is_empty() { a } else { Args { action: .Bad(why) } }
+}
+
+/// What is wrong with it, "" for nothing.
+priv fn read(mut a: Args, argv: Vec<str>) -> str {
     let words: Vec<str> = []
     let command = ""
     let only = ""
@@ -140,60 +148,71 @@ pub fn parse(argv: Vec<str>) -> Args {
         let name: str = arg[0..eq].clone()
         let at: u64 = 0
         while at < NAMES.len() && NAMES[at] != name { at += 1 }
-        if at == NAMES.len() { return bad("unknown option $name (did you mean ${closest(name, NAMES)}?)") }
+        if at == NAMES.len() { return "unknown option $name (did you mean ${closest(name, NAMES)}?)" }
         let value = ""
         let given = eq < arg.len()
         if given {
-            if at < RESUME { return bad("$name does not take a value") }
+            if at < RESUME { return "$name does not take a value" }
             value = arg[(if arg.byte(eq) == '=' { eq + 1 } else { eq })..].clone()
         } else if at >= RESUME && i < argv.len() && (at >= VALUES || is_session(argv[i])) {
             given = true
             value = argv[i].clone()
             i += 1
         }
-        if at >= VALUES && !given { return bad("$name needs a value") }
-        if at <= 1 { return if command == "each" || command == "race" { Args { action: .Fleet, race: command == "race", help: true } } else { Args { action: .Help } } }
-        if at <= 4 { return Args { action: .Version } }
+        if at >= VALUES && !given { return "$name needs a value" }
+        if at <= 1 {
+            a.help = true
+            a.race = command == "race"
+            a.action = if a.race || command == "each" { .Fleet } else { .Help }
+            return ""
+        }
+        if at <= 4 {
+            a.action = .Version
+            return ""
+        }
         let who = KNOWN_BY.byte(at)
         if who != ' ' && (by == ' ' || by == 'b') {
             by = who
             only = name.clone()
-        } else if who != ' ' && who != 'b' && who != by { return bad("$only and $name belong to different commands") }
+        } else if who != ' ' && who != 'b' && who != by { return "$only and $name belong to different commands" }
         // The long name comes right after its short ones.
         while NAMES[at].len() == 2 { at += 1 }
         let why = set(mut a, NAMES[at], value, given)
-        if !why.is_empty() { return bad("$name $why") }
+        if !why.is_empty() { return "$name $why" }
     }
-    if command == "help" { return Args { action: .Help } }
-    if command == "version" { return Args { action: .Version } }
     a.race = command == "race"
-    if a.prove && !a.race { return bad("--prove only works with race") }
-    a.action = if command == "ask" { .Ask } else if command == "each" || a.race { .Fleet } else if command == "commit" { .Commit } else if command == "pr" { .Pr } else if command == "login" { .Login }
+    if a.prove && !a.race { return "--prove only works with race" }
+    a.action = if command == "help" { .Help } else if command == "version" { .Version } else if command == "ask" { .Ask } else if command == "each" || a.race { .Fleet } else if command == "review" { .Review } else if command == "commit" { .Commit } else if command == "pr" { .Pr } else if command == "login" { .Login }
         else if command == "models" { .Models } else if command == "sessions" { .Sessions } else if command == "acp" { .Acp } else if command == "upgrade" { .Upgrade } else if command == "doctor" { .Doctor } else { .Tui }
     let place = if by == 'k' && !(a.action is .Ask) { "ask" } else if by == 'f' && !(a.action is .Fleet) { "each and race" }
         else if by == 'c' && !(a.action is .Commit) { "commit" } else if by == 'p' && !(a.action is .Pr) { "pr" } else if by == 'l' && !(a.action is .Login) { "login" }
-        else if by == 'b' && !(a.action is .Ask) && !(a.action is .Fleet) && !(a.action is .Doctor && a.json) { "ask, each and race" } else { "" }
-    if !place.is_empty() { return bad("$only only works with $place") }
-    if by == 'f' && !a.into.is_empty() && !a.prove { return bad("--replay needs --prove") }
-    if a.action is .Fleet && (a.pick || !a.resume.is_empty() || !a.images.is_empty()) { return bad("$command knows neither --resume nor --image; -c goes on with a run") }
+        else if by == 'b' && !(a.action is .Ask) && !(a.action is .Fleet) && !(a.action is .Review) && !(a.action is .Doctor && a.json) { "ask, each, race and review" } else { "" }
+    if !place.is_empty() { return "$only only works with $place" }
+    if a.action is .Review && (words.len() > 1 || !a.check.is_empty() || !a.schema.is_empty()) { return "review takes one commit, branch, range or path, and knows neither --check nor --schema" }
+    if by == 'f' && !a.into.is_empty() && !a.prove { return "--replay needs --prove" }
+    if a.action is .Fleet && (a.pick || !a.resume.is_empty() || !a.images.is_empty()) { return "$command knows neither --resume nor --image; -c goes on with a run" }
     if a.action is .Ask {
-        if a.pick { return bad("--resume needs a session id or \"last\" here") }
+        if a.pick { return "--resume needs a session id or \"last\" here" }
         if !words.is_empty() && words[words.len() - 1] == "-" {
             a.wait_input = true
             words.truncate(words.len() - 1)
         }
     }
     // An editor starts its own command line with "login" at the end.
-    if a.action is .Acp && words.len() == 1 && words[0] == "login" { return Args { action: .Login, once: true } }
-    if (a.action is .Acp || a.action is .Upgrade || a.action is .Models || a.action is .Sessions || a.action is .Doctor) && !words.is_empty() { return bad("unexpected argument ${words[0]}") }
+    if a.action is .Acp && words.len() == 1 && words[0] == "login" {
+        a.action = .Login
+        a.once = true
+        return ""
+    }
+    if (a.action is .Acp || a.action is .Upgrade || a.action is .Models || a.action is .Sessions || a.action is .Doctor) && !words.is_empty() { return "unexpected argument ${words[0]}" }
     if a.action is .Tui && options && words.len() == 1 && !a.pick {
         let near = closest(words[0], COMMANDS)
         if words[0].len() > 3 && distance(words[0], near) <= words[0].len() / 5 {
-            return bad("no command ${words[0]} (did you mean $near? As a prompt: -- ${words[0]})")
+            return "no command ${words[0]} (did you mean $near? As a prompt: -- ${words[0]})"
         }
     }
     a.prompt = std.text.join(words, " ")
-    a
+    ""
 }
 
 /// Takes an option in; the answer says what is wrong with its value, or "".
@@ -246,8 +265,6 @@ priv fn set(mut a: Args, name: str, value: str, given: bool) -> str {
     ""
 }
 
-priv fn bad(move why: str) -> Args { Args { action: .Bad(why) } }
-
 /// "last", or 12 letters and digits as `app.session.new_id` makes them.
 priv fn is_session(s: str) -> bool {
     if s == "last" { return true }
@@ -263,7 +280,7 @@ priv fn is_session(s: str) -> bool {
 }
 
 /// "0.10" or "$0.10" in millionths of a dollar, 0 when it is not an amount.
-priv fn dollars(s: str) -> u64 {
+pub fn dollars(s: str) -> u64 {
     let digits: str = if s.starts_with("$") { s[1..].clone() } else { s.clone() }
     let dot = digits.find(".") ?? digits.len()
     let whole = if dot == 0 { 0 } else { std.text.parse_u64(digits[0..dot]) ?? return 0 }
@@ -274,7 +291,7 @@ priv fn dollars(s: str) -> u64 {
 }
 
 /// Milliseconds, 0 when it is not a time.
-priv fn duration(s: str) -> u64 {
+pub fn duration(s: str) -> u64 {
     let n = s.len()
     if n == 0 { return 0 }
     let unit = s.byte(n - 1)
@@ -315,4 +332,12 @@ priv fn closest(name: str, options: [str]) -> str {
         if distance(name, options[i]) < distance(name, options[best]) { best = i }
     }
     options[best].clone()
+}
+
+/// What the command line says goes before the settings.
+@inline(never)
+pub fn choose(mut cfg: app.config.Config, args: Args) {
+    if !args.model.is_empty() { cfg.model = args.model.clone() }
+    if !args.effort.is_empty() { cfg.effort = args.effort.clone() }
+    if args.mode is .Some(m) { cfg.mode = m }
 }

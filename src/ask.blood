@@ -12,6 +12,8 @@ priv const NO_FIT: u8 = 6
 priv const INTERRUPTED: u8 = 130
 /// How often the model may try again when its answer does not fit the schema.
 priv const REPAIRS: u64 = 2
+/// How long the end waits for a list of prices.
+priv const PRICES_MS: u64 = 2000
 /// A task of this many bytes has requirements that are easy to miss; one that is much longer is not repeated.
 priv const LONG_TASK: u64 = 1000
 priv const HUGE_TASK: u64 = 12_000
@@ -35,6 +37,8 @@ priv struct Run {
     steps: u64 = 0
     tries: u64 = 0
     warned: bool = false
+    /// Brings what the model costs, when a limit needs it and the server does not say it.
+    prices: app.catalog.Catalog = app.catalog.Catalog {}
     /// Jobs that go on after the end.
     staying: str = ""
     used: app.types.Usage = app.types.Usage {}
@@ -44,13 +48,11 @@ priv struct Run {
 
 pub fn run(move args: app.cli.Args, move cfg: app.config.Config, cwd: str) -> u8
 needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    if !args.model.is_empty() { cfg.model = args.model.clone() }
-    if !args.effort.is_empty() { cfg.effort = args.effort.clone() }
-    if args.mode is .Some(m) { cfg.mode = m }
+    app.cli.choose(mut cfg, args)
     if cfg.broken { std.sys.Stdio.eprintln(app.config.BROKEN) }
-    let problem = app.providers.route(cfg, cfg.model).problem
+    let problem = app.providers.route(cfg, cfg.model).for_shell()
     if !problem.is_empty() {
-        std.sys.Stdio.eprintln(problem.replace("/login", "${app.NAME} login").replace("/model", "--model"))
+        std.sys.Stdio.eprintln(problem)
         return FAILED
     }
     let sid = args.resume.clone()
@@ -59,6 +61,14 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     let previous = sid.clone()
     if !resuming || !args.save { sid = app.session.new_id(app.sys.C.unix_ms()) }
     let x = Run { args: args, agent: app.agent.Agent.new(move cfg, cwd, sid), styled: std.sys.Stdio.is_tty(2) && app.style.colors() }
+    let code = work(mut x, resuming, previous, sid, cwd)
+    // Here and not in main, because then nothing has to be dropped.
+    app.sys.C.term_exit("", code.to_i32())
+    code
+}
+
+@inline(never)
+priv fn work(mut x: Run, resuming: bool, previous: str, sid: str, cwd: str) -> u8 needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     if resuming {
         if app.session.load(previous) is .Some(loaded) {
             x.agent.pics = app.images.labelled(loaded)
@@ -77,11 +87,18 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             return USAGE
         },
     }
+    if x.args.max_cost > 0 && app.catalog.unpriced(x.agent.cfg, x.agent.cfg.model) { x.prices.start_prices(x.agent.cfg) }
     app.sys.C.watch_quit()
     let start_ms = app.sys.C.now_ms()
     if x.args.max_ms > 0 { x.end_ms = start_ms + x.args.max_ms }
     if x.args.stream { x.event("start", [("session_id", x.agent.session.clone()), ("model", x.agent.cfg.model.clone()), ("cwd", cwd.clone())]) }
     while x.step() {}
+    let patience = app.sys.C.now_ms() + PRICES_MS
+    while x.code != INTERRUPTED && x.prices.busy() && app.sys.C.now_ms() < patience {
+        let _ = app.sys.C.wait(50)
+        x.take_prices()
+    }
+    x.prices.stop()
     x.agent.stop_all()
     if !x.agent.told.is_empty() { x.say(x.agent.told) }
     x.agent.undo.log.close()
@@ -100,6 +117,7 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
 /// Everything that the model gets to read, and the limits of the agent.
 priv fn prompt(mut x: Run) -> Result<str, str> needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     x.agent.single = true
+    x.agent.watched = true
     x.agent.save = x.args.save
     x.agent.max_cost = x.args.max_cost
     x.agent.check = x.args.check.clone()
@@ -118,11 +136,15 @@ priv fn prompt(mut x: Run) -> Result<str, str> needs { app.sys.C, std.sys.Fs, st
     }
     let text = app.input.prompt(asked, x.args.wait_input, x.agent.session)?
     if !schema.is_empty() {
-        text.push("\n\nYour final answer must be one JSON value that fits this JSON Schema and nothing else, no other words and no code fence:\n")
+        text.push(app.schema.ASK)
         text.push(schema)
     }
     x.schema = schema
     .Ok(text)
+}
+
+priv fn Run.take_prices(mut x: Run) needs { app.sys.C } {
+    if x.prices.busy() && x.prices.poll(x.agent.cfg) { x.agent.set_rate(x.prices.price_of(x.agent.cfg)) }
 }
 
 /// Ends the run early.
@@ -147,6 +169,7 @@ priv fn Run.step(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env,
         x.stop(INTERRUPTED, "Interrupted")
         return false
     }
+    x.take_prices()
     for note in x.agent.poll_jobs() { x.say(note) }
     let events: Vec<app.agent.Event> = []
     x.agent.poll(mut events)
@@ -224,11 +247,12 @@ priv fn Run.again(mut x: Run, move text: str) needs { app.sys.C, std.sys.Fs, std
 
 /// Checks the answer against the schema. True when the model has to try again.
 priv fn Run.repair(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    let value = app.schema.extract(std.text.from_utf8_lossy(x.text.view_of()))
-    let why = if value.is_empty() { "it is not one JSON value" } else { app.schema.check(x.schema, value) }
-    if why.is_empty() {
-        x.value = value
-        return false
+    let why = match app.schema.take(x.schema, std.text.from_utf8_lossy(x.text.view_of())) {
+        .Ok(value) => {
+            x.value = value
+            return false
+        }
+        .Err(bad) => bad,
     }
     if x.repairs == REPAIRS || x.agent.max_steps <= x.agent.step {
         x.code = NO_FIT
@@ -237,7 +261,7 @@ priv fn Run.repair(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.En
     }
     x.repairs += 1
     x.say("the answer does not fit the schema ($why), asking again")
-    x.again("Your answer does not fit the JSON Schema: $why. Answer again with the corrected JSON value only.")
+    x.again(app.schema.again(why))
     true
 }
 
@@ -272,7 +296,7 @@ priv fn Run.tool_done(mut x: Run, r: app.types.ToolResult) needs { app.sys.C, st
     // But before a check that succeeds, it was.
     if !r.ok || r.id != app.agent.CHECK { x.text.clear() }
     let label = app.permit.visible(app.style.plain(r.label))
-    if label.starts_with("Declined ") && r.tool != "remember" { label.push("; --mode full allows tool calls") }
+    if label.starts_with("Declined ") && r.tool != "remember" && !label.contains(": forbidden by ") { label.push("; --mode full allows tool calls") }
     std.sys.Stdio.eprintln(if x.styled { app.style.paint(if r.ok { app.style.DIM } else { app.style.RED }, label) } else { label })
 }
 
@@ -330,8 +354,8 @@ priv fn Run.report(mut x: Run, duration: u64) needs { app.sys.C, std.sys.Stdio }
         x.error = "The model gave no answer"
     }
     if !x.error.is_empty() { std.sys.Stdio.eprintln("error: ${safe(x.error)}") }
-    if x.args.max_cost > 0 && x.agent.unpriced {
-        std.sys.Stdio.eprintln("Some costs were not reported. --max-cost only covers reported costs")
+    if x.args.max_cost > 0 && x.agent.cost_open() {
+        std.sys.Stdio.eprintln("Nobody says what some requests have cost, so --max-cost does not cover them")
     }
     if !x.args.json && !x.args.stream {
         // With a schema, standard output gets an answer that fits, or nothing.
@@ -351,14 +375,9 @@ priv fn Run.report(mut x: Run, duration: u64) needs { app.sys.C, std.sys.Stdio }
     app.record.number(mut out, "exit_code", x.code.to_u64())
     if !x.error.is_empty() { app.record.text(mut out, "error", x.error) }
     app.record.number(mut out, "steps", x.steps)
-    app.record.raw(mut out, "usage", "{")
-    app.record.number(mut out, "input", x.used.input)
-    app.record.number(mut out, "output", x.used.output)
-    app.record.number(mut out, "cached", x.used.cached)
-    app.record.number(mut out, "cost", x.used.cost)
-    out.push_byte('}')
+    app.record.usage(mut out, x.used)
     app.record.raw(mut out, "cost_usd", decimal(x.used.cost, 1_000_000))
-    app.record.text(mut out, "cost_status", if !x.agent.priced { "unknown" } else if x.agent.unpriced { "partial" } else { "reported" })
+    app.record.text(mut out, "cost_status", x.agent.cost_status())
     app.record.raw(mut out, "cache", "{")
     app.record.raw(mut out, "hit_rate", decimal(hit_rate(x.used), 1000))
     app.record.number(mut out, "missed", x.meter.missed)

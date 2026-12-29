@@ -9,6 +9,7 @@
 #endif
 #endif
 
+#include "fence.h"
 #include "mcp.h"
 #include "sys.h"
 
@@ -92,8 +93,9 @@ static char **mcp_entries(char **out, char *p, const char *end) {
     return out;
 }
 
-static int mcp_spawn_child(char **argv, char **envp, const char *cwd, int in_r, int out_w, pid_t *pid) {
+static int mcp_spawn_child(char **argv, char **envp, const char *cwd, const struct fence *fence, int in_r, int out_w, pid_t *pid) {
 #if defined(__APPLE__)
+    (void)fence;  // sandbox-exec stands in argv
     posix_spawn_file_actions_t fa;
     posix_spawnattr_t attr;
     if (posix_spawn_file_actions_init(&fa) != 0) return -1;
@@ -132,6 +134,7 @@ static int mcp_spawn_child(char **argv, char **envp, const char *cwd, int in_r, 
     int null = open("/dev/null", O_WRONLY); // after those two, so that it cannot be one of them
     if (null < 0 || dup2(null, 2) < 0) _exit(127);
     if (null > 2) close(null);
+    if (fence && fence_enter(fence) != 0) _exit(126);
     execvpe(argv[0], argv, envp);
     _exit(127);
 #endif
@@ -140,8 +143,18 @@ static int mcp_spawn_child(char **argv, char **envp, const char *cwd, int in_r, 
 int32_t sys_mcp_spawn(const uint8_t *argv, size_t argv_len,
                       const uint8_t *env, size_t env_len,
                       const uint8_t *cwd, size_t cwd_len) {
+    return sys_mcp_spawn_in(argv, argv_len, env, env_len, cwd, cwd_len, NULL, 0);
+}
+
+int32_t sys_mcp_spawn_in(const uint8_t *argv, size_t argv_len,
+                         const uint8_t *env, size_t env_len,
+                         const uint8_t *cwd, size_t cwd_len,
+                         const uint8_t *fence_text, size_t fence_len) {
     static int started;
     if (argv_len == 0 || !argv[0]) return -1;
+    const struct fence *fence = fence_len ? fence_of(fence_text, fence_len) : NULL;
+    const char *temp = fence ? fence_temp() : NULL;
+    if (fence_len && !fence) return -1;
     if (!started) {
         started = 1;
         (void)atexit(sys_mcp_shutdown);
@@ -163,7 +176,7 @@ int32_t sys_mcp_spawn(const uint8_t *argv, size_t argv_len,
     size_t inherited = 0;
     while (environ[inherited]) inherited++;
     char *text = calloc(argv_len + env_len + cwd_len + 3, 1);
-    char **list = calloc(argv_len + env_len + inherited + 2, sizeof *list);
+    char **list = calloc(argv_len + env_len + inherited + 6, sizeof *list);
     int in[2] = {-1, -1}, out[2] = {-1, -1};
     pid_t pid = 0;
     int ok = 0;
@@ -172,12 +185,21 @@ int32_t sys_mcp_spawn(const uint8_t *argv, size_t argv_len,
         memcpy(text, argv, argv_len);
         if (env_len) memcpy(envs, env, env_len);
         if (cwd_len) memcpy(dir, cwd, cwd_len);
-        char **envp = mcp_entries(list, text, text + argv_len) + 1, **k = envp;
+        char **words = list;
+#if defined(__APPLE__)
+        if (fence) {
+            *words++ = (char *)"/usr/bin/sandbox-exec";
+            *words++ = (char *)"-p";
+            *words++ = (char *)fence_profile(fence);
+        }
+#endif
+        char **envp = mcp_entries(words, text, text + argv_len) + 1, **k = envp;
+        if (temp) *k++ = (char *)temp;
         for (char **e = environ; *e; e++) {
             size_t n = strcspn(*e, "=");
             char *p = envs;
             while (p < dir - 1 && (strncmp(p, *e, n) != 0 || p[n] != '=')) p += strlen(p) + 1;
-            if (p >= dir - 1) *k++ = *e;
+            if (p >= dir - 1 && !(temp && strncmp(*e, "TMPDIR=", 7) == 0)) *k++ = *e;
         }
         for (char *p = envs; p < dir - 1; p += strlen(p) + 1)
             if (*p != '=' && strchr(p, '=')) *k++ = p;
@@ -186,7 +208,7 @@ int32_t sys_mcp_spawn(const uint8_t *argv, size_t argv_len,
             out[i] = mcp_move_high(out[i]);
         }
         ok = in[0] >= 0 && in[1] >= 0 && out[0] >= 0 && out[1] >= 0 && mcp_nonblock(in[1]) && mcp_nonblock(out[0])
-            && mcp_spawn_child(list, envp, dir, in[0], out[1], &pid) == 0;
+            && mcp_spawn_child(list, envp, dir, fence, in[0], out[1], &pid) == 0;
     }
     free(text);
     free(list);

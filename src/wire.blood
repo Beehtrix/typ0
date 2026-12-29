@@ -27,20 +27,15 @@ pub struct Exchange {
     priv rest: std.bytes.Bytes = std.bytes.Bytes.new()
     /// All of a packed body is unpacked.
     priv unzipped: bool = false
-    /// Where redirects have led, and how many they were.
-    priv at: str = ""
-    priv hops: u64 = 0
     priv why: str = ""
     /// Why libcurl does it.
     pub detour: str = ""
 }
 
 priv const FIRST: u64 = 16384
-priv const MAX_HOPS: u64 = 5
 
-/// Only the fetch tool, whose first header is this one, follows redirects: a key goes nowhere else.
 pub fn open(url: str, headers: str, move body: std.bytes.Bytes) -> Exchange needs { app.sys.C } {
-    let c = Exchange { url: url.clone(), at: url.clone(), headers: headers.clone(), posts: !body.is_empty() }
+    let c = Exchange { url: url.clone(), headers: headers.clone(), posts: !body.is_empty() }
     c.body = body
     c.dial()
     c
@@ -56,7 +51,8 @@ priv const TLS: i32 = 1
 priv const FAR: i32 = 2
 priv const AHEAD: i32 = 4
 
-/// The model may have a URL fetched. Neither its name nor a redirect may lead to a local address, unless the URL itself is written as one.
+/// The fetch tool, whose first header is this one. Its URL comes from the model, and its name may not lead to a local address, unless the URL
+/// itself is written as one.
 priv fn Exchange.fetches(c: Exchange) -> bool { c.headers.starts_with("User-Agent:") }
 priv fn is_number(host: [u8]) -> bool {
     let dots: u64 = 0
@@ -79,12 +75,12 @@ priv fn is_number(host: [u8]) -> bool {
 priv fn Exchange.dial(mut c: Exchange) needs { app.sys.C } {
     c.reply = app.http.Reply.new()
     c.sent = 0
-    let .Some(u) = app.http.parse(c.at) else {
+    let .Some(u) = app.http.parse(c.url) else {
         c.through_curl("the address needs it")
         return
     }
     let how = if u.tls { TLS } else { 0 }
-    if c.fetches() && (c.hops > 0 || !(u.host == "localhost" || is_number(u.host))) { how |= FAR }
+    if c.fetches() && !(u.host == "localhost" || is_number(u.host)) { how |= FAR }
     c.h = app.sys.C.wire_open(u.host, u.port.to_i32(), how)
     if c.h == -2 { c.through_curl(reason(-1)) } else if c.h < 0 { c.fail("Too many connections") } else {
         c.first = app.http.head(u, c.headers, if c.posts { .Some(c.body.len()) } else { .None }, !c.posts && app.sys.C.unzip_ready() == 1)
@@ -210,16 +206,7 @@ priv fn Exchange.answered(mut c: Exchange) needs { app.sys.C } {
         c.forget()
     }
     let moved = c.reply.status > 300 && c.reply.status < 309 && !c.reply.location.is_empty() && c.reply.status != 304
-    if !moved || c.posts || !c.fetches() { return }
-    c.hang_up(0)
-    c.hops += 1
-    if c.hops > MAX_HOPS {
-        c.fail("Too many redirects")
-        return
-    }
-    c.rest.clear()
-    c.at = app.http.join(c.at, c.reply.location)
-    c.dial()
+    if moved && c.fetches() { c.fail("${app.net.MOVED}${app.http.join(c.url, c.reply.location)}") }
 }
 
 /// Bytes of the body into `out`: 0 when there are none now, -1 at the end. Then `status` tells whether that was the whole of it.

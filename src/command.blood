@@ -27,3 +27,24 @@ pub fn run(line: str, cwd: str) -> (i32, str) needs { app.sys.C } {
 pub fn word(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
 
 pub fn first_line(text: str) -> str { text[0..text.find("\n") ?? text.len()].clone() }
+
+/// Adds what a command has printed since the last time to `out`. Its exit code once it has ended, and then `h` is closed. One that prints more
+/// than `most` is stopped.
+@inline(never)
+pub fn drain(h: i32, mut out: std.bytes.Bytes, most: u64) -> Option<i32> needs { app.sys.C } {
+    let buf: [u8; 8192] = [0; 8192]
+    // Asked first: what it printed before its end is there to be read then.
+    let code = app.sys.C.proc_exit(h)
+    loop {
+        let n = app.sys.C.proc_read(h, mut buf)
+        if n <= 0 { break }
+        out.push_bytes(buf[0..n.to_u64()])
+        if out.len() > most {
+            app.sys.C.proc_kill(h)
+            break
+        }
+    }
+    if code == -1 { return .None }
+    app.sys.C.proc_close(h)
+    .Some(code)
+}

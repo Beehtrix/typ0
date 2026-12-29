@@ -466,6 +466,10 @@ pub fn string_span(bytes: [u8], start: u64, end: u64) -> Option<str> {
     }
 }
 
+/// The elements of a JSON array, each as JSON. None for what is no array.
+@inline(never)
+pub fn items(raw: str) -> Vec<str> { [raw[at.0..at.1].clone() for at in array_items(raw, 0, raw.len()) ?? []] }
+
 /// Raw spans of the elements of the JSON array value at `start..end`.
 @overflow(wrap)
 pub fn array_items(bytes: [u8], start: u64, end: u64) -> Option<Vec<(u64, u64)>> {

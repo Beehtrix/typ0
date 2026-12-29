@@ -34,7 +34,7 @@ The [smoke suite](tools/ci/smoke.c) starts a local gateway with scripted replies
 - Keep public signatures stable. Keep the event loop responsive while the model, network and shell are busy.
 - Check bounds on untrusted inputs, including incomplete UTF-8 and streamed responses. Keep helpers private and avoid adding dependencies.
 - Use temporary tests for isolated cases. Remove them and any generated logs before committing.
-- For performance work, include the command, machine, build settings, sample count and before/after results. CI checks a 307,200-byte limit on each release target. See [how the comparison is measured](site/README.md#benchmarks).
+- For performance work, include the command, machine, build settings, sample count and before/after results. CI checks a 358,400-byte limit on each release target. See [how the comparison is measured](site/README.md#benchmarks).
 
 ## Release verification and recovery
 

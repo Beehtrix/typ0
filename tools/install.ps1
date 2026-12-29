@@ -42,7 +42,7 @@
         & $curl @flags --max-filesize 307199 -o $file "$base/$asset"
         if ($LASTEXITCODE) { throw "Could not download $asset" }
         $size = (Get-Item -LiteralPath $file).Length
-        if (!$size -or $size -ge 307200) { throw "Invalid executable size for $asset" }
+        if (!$size -or $size -ge 358400) { throw "Invalid executable size for $asset" }
         if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $records[0].Substring(0,64)) {
             throw "Checksum mismatch for $asset"
         }

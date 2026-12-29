@@ -2,6 +2,8 @@
 namespace app.anthropic
 
 priv const CACHED: str = ",\"cache_control\":{\"type\":\"ephemeral\"}"
+/// The header that `Options.unbind` needs.
+pub const UNBIND: str = "anthropic-beta: thinking-binding-controls-2026-08-01\n"
 
 /// The content block that is arriving.
 pub struct Block { pub kind: str = "", pub text: str = "", pub seal: str = "" }
@@ -17,7 +19,7 @@ pub fn body(mut out: std.bytes.Bytes, msgs: [app.types.Msg], o: app.request.Opti
     out.push_str(CACHED)
     // Older models refuse both.
     if !o.bare {
-        out.push_str(",\"thinking\":{\"type\":\"adaptive\",\"display\":\"summarized\"}")
+        out.push_str(",\"thinking\":{\"type\":\"adaptive\",\"display\":\"summarized\"${if o.unbind { ",\"block_binding\":{\"prefix_mismatch_behavior\":\"drop_block\"}" } else { "" }}}")
         if !o.effort.is_empty() {
             push_id(mut out, ",\"output_config\":{\"effort\":", o.effort)
             out.push_byte('}')

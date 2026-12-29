@@ -9,6 +9,11 @@
 int32_t sys_mcp_spawn(const uint8_t *argv, size_t argv_len,
                       const uint8_t *env, size_t env_len,
                       const uint8_t *cwd, size_t cwd_len);
+// The same behind a fence, as in sys_proc_spawn_in; "" is none.
+int32_t sys_mcp_spawn_in(const uint8_t *argv, size_t argv_len,
+                         const uint8_t *env, size_t env_len,
+                         const uint8_t *cwd, size_t cwd_len,
+                         const uint8_t *fence, size_t fence_len);
 int64_t sys_mcp_write(int32_t h, const uint8_t *data, size_t len);  // >0 written, 0 would block, -1 closed
 int64_t sys_mcp_read(int32_t h, uint8_t *buf, size_t cap);          // >0 bytes, 0 nothing now, -1 end
 void sys_mcp_close(int32_t h);

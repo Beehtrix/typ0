@@ -1,6 +1,10 @@
 /// A request and its answer. libcurl does it, or on macOS src/wire.blood.
 namespace app.net
 
+/// Before the address in the error of a fetch that was redirected. Nothing follows it by itself: a key would go along, and the user may have
+/// allowed only the first address.
+pub const MOVED: str = "moved to "
+
 /// Has to be closed in the end.
 pub struct Call {
     /// Of the request at libcurl, -1 without one.
@@ -88,7 +92,7 @@ pub fn Call.error(c: Call) -> str needs { app.sys.C } {
 }
 
 pub fn curl_error(h: i32) -> str needs { app.sys.C } {
-    let buf: [u8; 256] = [0; 256]
+    let buf: [u8; 2000] = [0; 2000]
     let n = app.sys.C.net_error(h, mut buf)
     std.text.from_utf8_lossy(buf[0..n.to_u64()])
 }

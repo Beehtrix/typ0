@@ -1,0 +1,299 @@
+/// Standing rules of the user: what is forbidden, asked about or allowed in every session, whatever the mode says. They are written as in
+/// Claude Code, "Bash(git push:*)" or "Read(.env)", and stand in ~/.typ0/config.json. A project adds its own in .claude/settings.json, but
+/// only those that forbid or ask: a repository cannot allow itself anything.
+namespace app.policy
+
+@derive(Copy, Eq) pub enum Say { Nothing, Allow, Ask, Deny }
+
+pub struct Rule {
+    pub say: Say
+    /// As it was written.
+    pub text: str
+    tool: str = ""
+    /// Of files a whole path, or a bare name, which counts in every folder.
+    pattern: str = ""
+    /// From the project, not from the user.
+    pub shared: bool = false
+}
+
+priv const TOOLS: [str; 10] = ["Bash", "Read", "Edit", "Write", "WebFetch", "WebSearch", "Task", "Glob", "Grep", "File"]
+priv const LISTS: [(str, Say); 3] = [("deny", .Deny), ("ask", .Ask), ("allow", .Allow)]
+
+/// `before` are the rules so far: those of the project hold for the whole session, because a command could have rewritten its file.
+pub fn load(cfg: app.config.Config, cwd: str, before: Vec<Rule>) -> Vec<Rule> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<Rule> = []
+    take(mut out, cfg.rules, false, cwd)
+    for dir in app.prompt.context_dirs(cwd) {
+        for name in ["settings.json", "settings.local.json"] {
+            let text = std.sys.Fs.read_text("$dir/.claude/$name") ?? continue
+            take(mut out, app.json.raw_at(text, "permissions"), true, dir)
+        }
+    }
+    for r in before { if r.shared && !out.any({ now => now.say == r.say && now.tool == r.tool && now.pattern == r.pattern }) { out.push(r.clone()) } }
+    out
+}
+
+/// `dir` is where paths of these rules start.
+priv fn take(mut out: Vec<Rule>, raw: str, shared: bool, dir: str) needs { std.sys.Env } {
+    for list in LISTS {
+        if shared && list.1 == .Allow { continue }
+        for text in texts(app.json.raw_at(raw, list.0)) { if !text.is_empty() { out.push(Rule { shared: shared, ..read(list.1, text, dir) }) } }
+    }
+}
+
+priv fn texts(raw: str) -> Vec<str> {
+    [app.json.string_span(one, 0, one.len()) ?? "" for one in app.json.items(raw)]
+}
+
+/// "Tool(pattern)" or "Tool"; without a tool it is the start of a command, or a file when it looks like one.
+priv fn read(say: Say, text: str, dir: str) -> Rule needs { std.sys.Env } {
+    let open = text.find("(") ?? text.len()
+    let name = text[..open].clone()
+    let tool = text.starts_with("mcp__")
+    for known in TOOLS { if known == name { tool = true } }
+    if tool {
+        let pattern = if open < text.len() && text.ends_with(")") { text[open + 1..text.len() - 1].clone() } else { "" }
+        return Rule { say: say, text: text.clone(), pattern: if pattern == "*" { "" } else if looks(name) || changes(name) { place(pattern, dir) } else { pattern }, tool: name }
+    }
+    // "notes.txt" and "src/keys" are files, "python3.13" is a program.
+    let file = !text.is_empty() && !text.contains(" ") && (text.contains("/") || (text.contains(".") && !std.text.is_ascii_digit(text.byte(text.len() - 1))))
+    Rule { say: say, text: text.clone(), tool: if file { "File" } else { "Bash" }, pattern: if file { place(text, dir) } else if text.contains("*") { text.clone() } else { "$text:*" } }
+}
+
+priv fn changes(tool: str) -> bool { tool == "Edit" || tool == "Write" }
+priv fn looks(tool: str) -> bool { tool == "Read" || tool == "Glob" || tool == "Grep" }
+
+/// "/src" is a folder of the project, and "//etc" one of the computer.
+priv fn place(pattern: str, dir: str) -> str needs { std.sys.Env } {
+    if !pattern.contains("/") { return pattern.clone() }
+    absolute(if pattern.starts_with("/") { pattern[1..].clone() } else { pattern.clone() }, dir)
+}
+
+/// Adds a rule of the user, or with `Nothing` takes it away. Answers the JSON for the config file.
+pub fn changed(rules: str, say: Say, text: str) -> str {
+    let out = app.record.open()
+    for list in LISTS {
+        let all = texts(app.json.raw_at(rules, list.0))
+        // The same rule cannot stand in two lists.
+        all.retain { t => t != text }
+        if list.1 == say { all.push(text.clone()) }
+        if all.is_empty() { continue }
+        app.record.raw(mut out, list.0, "[")
+        for i in 0..all.len() {
+            if i > 0 { out.push_byte(',') }
+            app.json.quote(mut out, all[i])
+        }
+        out.push_byte(']')
+    }
+    out.push_byte('}')
+    let all = out.into_str_lossy()
+    if all == "{}" { "" } else { all }
+}
+
+/// What the rules say about a call, and the rule that says it. What forbids counts first, then what asks.
+pub fn judge(rules: Vec<Rule>, call: app.types.ToolCall, cwd: str) -> (Say, str) needs { std.sys.Env } {
+    for say in [Say.Deny, Say.Ask] {
+        for r in rules { if r.say == say && hits(r, call, cwd) { return (say, r.text.clone()) } }
+    }
+    if rules.any({ r => r.say == .Allow }) && allowed(rules, call, cwd) { return (.Allow, "") }
+    (.Nothing, "")
+}
+
+priv const NAMES: [(str, str); 11] = [("bash", "Bash"), ("job", "Bash"), ("read", "Read"), ("list", "Read"), ("grep", "Grep"), ("glob", "Glob"), ("write", "Write"), ("edit", "Edit"), ("fetch", "WebFetch"), ("search_web", "WebSearch"), ("task", "Task")]
+
+/// The name that a rule has for the tool.
+pub fn name_of(call: app.types.ToolCall) -> str {
+    for n in NAMES { if n.0 == call.name { return n.1.clone() } }
+    if call.name == "mcp" { return "mcp__${app.json.text_at(call.args, "server") ?? ""}__${app.json.text_at(call.args, "tool") ?? ""}" }
+    call.name.clone()
+}
+
+/// Whether a rule that forbids or asks is about this call. It may be about more than the user wrote, never about less.
+priv fn hits(r: Rule, call: app.types.ToolCall, cwd: str) -> bool needs { std.sys.Env } {
+    let name = name_of(call)
+    let command = if app.permit.runs_command(call) { app.json.text_at(call.args, "command") ?? "" } else { "" }
+    if name.starts_with("mcp__") || r.tool.starts_with("mcp__") { return same_server(r, name) }
+    if r.tool == "Bash" {
+        if command.is_empty() { return false }
+        return r.pattern.is_empty() || app.shell.all_parts(command).any({ words => starts_loosely(r.pattern, words) })
+    }
+    if r.tool == "WebFetch" { return name == r.tool && on_domain(r, app.json.text_at(call.args, "url") ?? "") }
+    if r.tool != "File" && !changes(r.tool) && !looks(r.tool) { return r.tool == name }
+    if !command.is_empty() {
+        // A command can do either with a file that it names.
+        return !r.pattern.is_empty() && app.shell.all_parts(command).any({ words => words.any({ w => names_file(r, w, cwd) }) })
+    }
+    if !(if changes(name) { !looks(r.tool) } else { looks(name) && !changes(r.tool) }) { return false }
+    if r.pattern.is_empty() { return true }
+    for key in ["path", "pattern", "glob"] {
+        if key == "pattern" && name != "Glob" { continue }
+        if app.json.text_at(call.args, key) is .Some(path) && !path.is_empty() && is_file(r, path, cwd) { return true }
+    }
+    false
+}
+
+/// Whether rules allow the whole call. Of a command each part has to be allowed, or only read.
+priv fn allowed(rules: Vec<Rule>, call: app.types.ToolCall, cwd: str) -> bool needs { std.sys.Env } {
+    if !app.permit.runs_command(call) {
+        // A path with a link in it was followed already.
+        return rules.any({ r => r.say == .Allow && r.tool != "Bash" && hits(r, call, cwd) })
+    }
+    let .Some(parts) = app.shell.clear_parts(app.json.text_at(call.args, "command") ?? "") else { return false }
+    let any = false
+    for p in parts {
+        if rules.any({ r => r.say == .Allow && r.tool == "Bash" && starts_with(r.pattern, p.words) }) { any = true } else if !p.reads { return false }
+    }
+    any
+}
+
+priv fn same_server(r: Rule, name: str) -> bool {
+    let bare = if r.tool.ends_with("__*") { r.tool[..r.tool.len() - 3].clone() } else { r.tool.clone() }
+    // Without a server the tool of any may be meant.
+    if name.starts_with("mcp____") { return r.say != .Allow && (bare.split("__").len() < 3 || bare.ends_with(name[5..])) }
+    name == bare || name.starts_with("${bare}__")
+}
+
+priv fn on_domain(r: Rule, url: str) -> bool {
+    let pattern = r.pattern
+    if pattern.is_empty() { return true }
+    let want = if pattern.starts_with("domain:") { pattern[7..].clone() } else { pattern.clone() }
+    if want.starts_with("*.") { want = want[2..].clone() }
+    let host = std.text.ascii_lower_str(app.permit.url_host(url))
+    let bare = host[..host.find(":") ?? host.len()].clone()
+    if bare.ends_with(".") { bare = bare[..bare.len() - 1].clone() }
+    // Written in some other way it can be any.
+    for i in 0..bare.len() { if !std.text.is_ascii_alnum(bare.byte(i)) && bare.byte(i) != '.' && bare.byte(i) != '-' && bare.byte(i) != '_' { return r.say != .Allow } }
+    bare == want || bare.ends_with(".$want")
+}
+
+/// The words of a pattern, and whether more may follow them.
+priv fn open_words(pattern: str) -> (Vec<str>, bool) {
+    let open = pattern.ends_with(":*") || pattern.ends_with(" *")
+    let bare = if open { pattern[..pattern.len() - 2].trim() } else { pattern.trim() }
+    ([w.clone() for w in bare.split(" ") if !w.is_empty()], open)
+}
+
+/// The command begins with exactly these words.
+priv fn starts_with(pattern: str, words: Vec<str>) -> bool {
+    if pattern.is_empty() { return true }
+    let (want, open) = open_words(pattern)
+    if want.any({ w => w.contains("*") }) { return app.search.glob_match(pattern.replace(":*", "*").replace("*", "**"), std.text.join(words, " ")) }
+    if words.len() < want.len() || (!open && words.len() != want.len()) { return false }
+    for i in 0..want.len() { if words[i] != want[i] { return false } }
+    true
+}
+
+/// The same, but options may stand between the words, as in `git -C folder push`, and `rm -r -f` is `rm -rf`.
+priv fn starts_loosely(pattern: str, words: Vec<str>) -> bool {
+    if starts_with(pattern, words) { return true }
+    let (want, open) = open_words(pattern)
+    if words.is_empty() || want.is_empty() || want.any({ w => w.contains("*") }) { return false }
+    let short = ""
+    for w in words { if w.len() > 1 && w.starts_with("-") && !w.starts_with("--") { short.push(w[1..]) } }
+    let at: u64 = 0
+    for w in want {
+        if w.len() > 1 && w.starts_with("-") && !w.starts_with("--") {
+            for i in 1..w.len() { if std.bytes.find_byte(short, 0, short.len(), w.byte(i)) == short.len() { return false } }
+            continue
+        }
+        let after = false
+        loop {
+            if at >= words.len() { return false }
+            let word = words[at]
+            at += 1
+            if word == w || (at == 1 && word.ends_with("/$w")) { break }
+            // The word after an option can be its value.
+            let option = word.starts_with("-")
+            if at == 1 || (!option && !after) { return false }
+            after = option
+        }
+    }
+    open || at == words.len()
+}
+
+/// Whether a word of a command holds the name of the file, as in "2>x", "--env=x" and "HEAD:x", or fits it with its wildcards.
+priv fn names_file(r: Rule, word: str, cwd: str) -> bool needs { std.sys.Env } {
+    let text = word.clone()
+    for mark in ["<", ">", "=", "@", ":", ",", "{", "}"] { text = text.replace(mark, "\0") }
+    for part in text.split("\0") {
+        if part.is_empty() { continue }
+        if is_file(r, part, cwd) { return true }
+        if !part.contains("*") && !part.contains("?") && !part.contains("[") { continue }
+        let bare = !r.pattern.contains("/")
+        let full = if bare { name_in(part) } else { absolute(part, cwd) }
+        // A wildcard at the start is no file with a dot.
+        if !(r.pattern.starts_with(".") && !full.starts_with(".")) && app.search.glob_match(full, r.pattern) { return true }
+    }
+    is_file(r, word, cwd)
+}
+
+priv fn is_file(r: Rule, path: str, cwd: str) -> bool needs { std.sys.Env } {
+    let full = absolute(path, cwd)
+    if r.say == .Allow && !r.pattern.contains("/") && !full.starts_with("$cwd/") { return false }
+    covers(r.pattern, full, cwd)
+}
+
+/// Whether `full` is the file or in the folder that the pattern names.
+pub fn covers(pattern: str, full: str, cwd: str) -> bool {
+    let any_case = std.os.target() is .MacOs
+    let want = if any_case { std.text.ascii_lower_str(pattern) } else { pattern.clone() }
+    let path = if any_case { std.text.ascii_lower_str(full) } else { full.clone() }
+    if !want.contains("/") { return path[if full.starts_with("$cwd/") { cwd.len() + 1 } else { 0 }..].clone().split("/").any({ part => app.search.glob_match(want, part) }) }
+    let end = path.len()
+    while end > 0 {
+        if app.search.glob_match(want, path[..end]) { return true }
+        end = path[..end].rfind("/") ?? 0
+    }
+    false
+}
+
+/// The patterns of files that nobody may read, one in each line.
+pub fn unread(rules: Vec<Rule>) -> str { std.text.join([r.pattern.clone() for r in rules if r.say == .Deny && !r.pattern.is_empty() && (r.tool == "File" || looks(r.tool))], "\n") }
+
+/// The last part of a path.
+priv fn name_in(path: str) -> str { path[(path.rfind("/") ?? return path.clone()) + 1..].clone() }
+
+priv fn absolute(path: str, cwd: str) -> str needs { std.sys.Env } {
+    std.path.normalize(if path.starts_with("/") { path.clone() } else if path.starts_with("~/") { "${std.sys.Env.var("HOME") ?? ""}${path[1..]}" } else { "$cwd/$path" })
+}
+
+/// Programs whose second word says what they do.
+priv const GROUPS: str = " git npm pnpm yarn bun cargo go docker kubectl make uv pip pip3 gh terraform dotnet gradle ./gradlew mvn poetry just deno mix rake bundle composer swift blood brew apt systemctl "
+/// Of these a rule would allow everything.
+priv const TOO_WIDE: str = " sh bash zsh fish dash python python3 node ruby perl php sudo doas env xargs eval exec rm dd curl wget ssh scp find npx bunx uvx osascript awk gawk timeout time nice nohup command builtin watch setsid stdbuf arch caffeinate "
+/// And of the commands of the programs above that run what follows.
+priv const RUN_ANY: str = " exec x dlx tool "
+
+@inline(never)
+priv fn among(list: str, word: str) -> bool { list.contains(" $word ") }
+
+/// The rule that would allow calls like this one from now on, "" when none is narrow enough.
+pub fn suggest(call: app.types.ToolCall) -> str {
+    let name = name_of(call)
+    if name == "WebSearch" { return name }
+    if name.starts_with("mcp__") { return if name.ends_with("__") { "" } else { name } }
+    if name == "WebFetch" {
+        let host = app.permit.url_host(app.json.text_at(call.args, "url") ?? "")
+        return if host.is_empty() || host.contains(":") { "" } else { "WebFetch(domain:$host)" }
+    }
+    if !app.permit.runs_command(call) || (app.json.bool_at(call.args, "detach") ?? false) || app.permit.asks_outside(call.args) { return "" }
+    let out = ""
+    for p in app.shell.clear_parts(app.json.text_at(call.args, "command") ?? "") ?? return "" {
+        if p.reads { continue }
+        // One question allows one thing.
+        if !out.is_empty() || p.words.is_empty() { return "" }
+        let first = name_in(p.words[0])
+        if among(TOO_WIDE, first) || first.contains("=") || first.contains("$$") { return "" }
+        let n: u64 = 1
+        if among(GROUPS, first) && p.words.len() > 1 {
+            if among(RUN_ANY, p.words[1]) { return "" }
+            n = if p.words[1] == "run" && p.words.len() > 2 { 3 } else { 2 }
+            if among(TOO_WIDE, p.words[n - 1]) { return "" }
+        }
+        let words = std.text.join([p.words[i].clone() for i in 0..n], " ")
+        // An option in this place would let every other word follow.
+        if words.contains(" -") || words.contains("*") || words.contains("$$") || words.contains(")") { return "" }
+        out = "Bash($words:*)"
+    }
+    out
+}

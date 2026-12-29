@@ -63,10 +63,8 @@ priv fn replace(place: str, mut why: str) -> str needs { app.sys.C, std.sys.Fs, 
     }
     let version: str = tag[1..].clone()
     if number(version) <= number(app.VERSION) { return "${app.NAME} ${app.VERSION} is the newest version" }
-    let assets = app.json.raw_at(latest.1, "assets")
     let digest = ""
-    for span in app.json.array_items(assets, 0, assets.len()) ?? [] {
-        let asset = assets[span.0..span.1].clone()
+    for asset in app.json.items(app.json.raw_at(latest.1, "assets")) {
         if app.json.text_at(asset, "name") == .Some("install.sh") { digest = app.json.text_at(asset, "digest") ?? "" }
     }
     if !digest.starts_with("sha256:") || digest.len() != 71 { why = "Missing installer digest, nothing was changed"; return "" }

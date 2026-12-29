@@ -103,12 +103,32 @@ priv fn dollars(price: u64) -> str {
     text[..end].clone()
 }
 
-/// The price of `u` in millionths of a dollar when the gateway sent no cost.
+/// The price of `u` in millionths of a dollar when the server sent no cost.
 @overflow(wrap)
 pub fn price(m: app.types.Model, u: app.types.Usage) -> u64 {
-    let input = u.input.saturating_mul(m.price_in)
+    let cached = std.num.min(u.cached, u.input)
+    let input = (u.input - cached).saturating_mul(m.price_in).saturating_add(cached.saturating_mul(if m.price_cached > 0 { m.price_cached } else { m.price_in }))
     let output = u.output.saturating_mul(m.price_out)
     input.saturating_add(output) / 1_000_000
+}
+
+/// The entry with the price of a model that a provider serves: its own, or the gateway's of the same name. "claude-sonnet-5-6-20260801" at
+/// Anthropic is "anthropic/claude-sonnet-5.6" there.
+pub fn priced(models: Vec<app.types.Model>, id: str) -> Option<app.types.Model> {
+    let want = id.replace(".", "-")
+    let best: Option<u64> = .None
+    let most: u64 = 0
+    for i in 0..models.len() {
+        let m = models[i]
+        if m.price_in + m.price_out == 0 || m.id.len() <= most { continue }
+        let have = m.id.replace(".", "-")
+        // What may follow is a date, not the name of a smaller model.
+        if want == have || (want.starts_with("$have-20") && want.len() <= have.len() + 11) {
+            best = .Some(i)
+            most = m.id.len()
+        }
+    }
+    if best is .Some(i) { .Some(models[i].clone()) } else { .None }
 }
 
 @overflow(wrap)
@@ -130,6 +150,7 @@ priv fn parse_entry(raw: str, mut out: Vec<app.types.Model>) {
         max_output: app.json.num_at(raw, "max_tokens") ?? 0u64
         price_in: price_after(pricing, "\"input\""),
         price_out: price_after(pricing, "\"output\""),
+        price_cached: price_after(pricing, "\"input_cache_read\""),
         released: app.json.num_at(raw, "released") ?? 0,
         reasoning: raw.contains("\"reasoning\""),
         vision: raw.contains("\"vision\""),

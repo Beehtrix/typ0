@@ -31,6 +31,10 @@ pub struct Msg {
     pub reasoning: str = ""
     /// Sealed reasoning as the vendor sent it, JSON objects with commas between: it goes back unchanged.
     pub sealed: str = ""
+    /// Which server and model sealed it, as a hash: nobody else can open it.
+    pub sealer: u64 = 0
+    /// Of a prompt: the time its turn began, which names the turn in app.checkpoint.
+    pub at: u64 = 0
     pub calls: Vec<ToolCall> = []
     pub call_id: str = ""
     /// Tool messages: how the transcript showed the call, as the JSON that app.session writes and reads.
@@ -92,6 +96,8 @@ pub struct Model {
     /// Millionths of a dollar per million tokens.
     pub price_in: u64
     pub price_out: u64
+    /// Of input that the cache gave back, 0 when nobody said.
+    pub price_cached: u64 = 0
     /// Seconds since 1970, 0 when unknown.
     pub released: u64 = 0
     pub reasoning: bool

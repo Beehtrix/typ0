@@ -24,6 +24,37 @@ pub struct Catalog {
     sources: Vec<Source> = []
     /// Remote lists that are here already.
     loaded: Vec<str> = []
+    /// Models of the gateway that the user has from their maker: only their prices count.
+    others: Vec<app.types.Model> = []
+}
+
+/// Asks only the gateway, which knows what the models of others cost and wants no key for that.
+pub fn Catalog.start_prices(mut c: Catalog, cfg: app.config.Config) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let own = cfg.base == app.config.GATEWAY
+    ask(mut c, app.providers.Route { base: app.config.GATEWAY, key: if own { cfg.key.clone() } else { "" } })
+}
+
+/// The same, and waits for the list.
+pub fn Catalog.load_prices(mut c: Catalog, cfg: app.config.Config) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    c.start_prices(cfg)
+    while c.busy() {
+        let _ = app.sys.C.wait(c.timeout_ms().to_i32())
+        let _ = c.poll(cfg)
+    }
+}
+
+/// What the model in use costs, when a list says so and its server does not.
+pub fn Catalog.price_of(c: Catalog, cfg: app.config.Config) -> Option<app.types.Model> {
+    if app.providers.name_of(cfg, cfg.model) == app.chatgpt.NAME { return .None }
+    if app.models.priced(c.models, cfg.model) is .Some(m) { return .Some(m) }
+    app.models.priced(c.others, cfg.model)
+}
+
+/// Whether a limit on the cost needs a list of prices: the gateway and OpenRouter say what each request has cost, and a server of the user's
+/// own costs nothing.
+pub fn unpriced(cfg: app.config.Config, model: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let r = app.providers.route(cfg, model)
+    !r.name.is_empty() && r.name != app.chatgpt.NAME && !r.is_openrouter() && r.base.starts_with("https:")
 }
 
 pub fn Catalog.busy(c: Catalog) -> bool { c.sources.len() > 0 }
@@ -155,7 +186,8 @@ pub fn Catalog.put(mut c: Catalog, cfg: app.config.Config, name: str, move fresh
     }
     if name.is_empty() {
         // The user's own provider of the same name comes first.
-        for m in move fresh { if app.providers.name_of(cfg, m.id).is_empty() { rest.push(m) } }
+        c.others.clear()
+        for m in move fresh { if app.providers.name_of(cfg, m.id).is_empty() { rest.push(m) } else { c.others.push(m) } }
         c.models = rest
     } else {
         std.Vec.append_move(mut fresh, move rest)

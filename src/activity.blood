@@ -154,7 +154,8 @@ pub fn live_group(calls: Vec<app.types.ToolCall>, begun: Vec<app.types.ToolCall>
 }
 
 /// " (↑12k ↓176)", tokens in and out.
-priv fn token_text(u: app.types.Usage) -> str {
+@inline(never)
+pub fn token_text(u: app.types.Usage) -> str {
     let up = if u.input > 0 { "↑${count_text(u.input)}" } else { "" }
     let down = if u.output > 0 { "↓${count_text(u.output)}" } else { "" }
     if up.is_empty() && down.is_empty() { return "" }
@@ -260,6 +261,15 @@ pub fn turn_details(results: Vec<app.types.ToolResult>, cols: u64) -> Vec<str> {
             }
         }
         out.append_move(activity_extra(r, cols, 0))
+    }
+    out
+}
+
+/// What the model thinks, as rows.
+pub fn thoughts(text: str, cols: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        if !line.trim_view().is_empty() { out.append_move(app.width.wrap(app.style.paint(app.style.DIM, app.text.clean(line, " ")), std.num.max(cols, 5), "  ", "  ")) }
     }
     out
 }

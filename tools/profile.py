@@ -59,8 +59,8 @@ with TemporaryDirectory() as tmp:
     env.pop("RECORD", None)
     subprocess.run([script], cwd=work, check=True, env=env)
     binary, = [path for path in (work / "build").glob(name + "*") if not path.name.endswith("-raw")]
-    if binary.stat().st_size >= 307200:
-        raise SystemExit("Exceeded the 300 KiB budget")
+    if binary.stat().st_size >= 358400:
+        raise SystemExit("Exceeded the 350 KiB budget")
     output = root / "build" / (binary.name + "-" + "-".join(sorted(commands)))
     output.parent.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as stage:

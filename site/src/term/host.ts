@@ -248,6 +248,7 @@ export class Runtime {
       sys_fence_warm: () => {},
       sys_fence_ready: () => 0,
       sys_mcp_spawn: () => -1,
+      sys_mcp_spawn_in: () => -1,
       sys_mcp_write: () => -1n,
       sys_mcp_read: () => -1n,
       sys_mcp_close: () => {},

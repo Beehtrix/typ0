@@ -79,9 +79,7 @@ priv struct Server {
 
 @overflow(wrap)
 pub fn run(args: app.cli.Args, move cfg: app.config.Config) -> u8 needs { app.sys.C, std.sys.Fs, std.sys.Env } {
-    if !args.model.is_empty() { cfg.model = args.model.clone() }
-    if !args.effort.is_empty() { cfg.effort = args.effort.clone() }
-    if args.mode is .Some(m) { cfg.mode = m }
+    app.cli.choose(mut cfg, args)
     app.sys.C.pipe_open()
     let s = Server { cfg: move cfg }
     s.buf = std.Vec.zeroed_u8(READ_BUF)
@@ -103,7 +101,9 @@ pub fn run(args: app.cli.Args, move cfg: app.config.Config) -> u8 needs { app.sy
         let _ = app.sys.C.wait(100)
         flush(mut s.client)
     }
-    if s.client.gone || behind(s.client) > 0 { 1 } else { 0 }
+    let code: u8 = if s.client.gone || behind(s.client) > 0 { 1 } else { 0 }
+    app.sys.C.term_exit("", code.to_i32())
+    code
 }
 
 priv fn timeout(s: Server) -> i32 needs { app.sys.C } {
@@ -225,15 +225,6 @@ priv fn raw(text: str, key: str) -> view str from { text } {
 
 @inline(never)
 priv fn string(text: str, key: str) -> str { app.json.text_at(text, key) ?? "" }
-
-/// The elements of a JSON array, as JSON.
-priv fn elements(list: str) -> Vec<str> {
-    let out: Vec<str> = []
-    if app.json.array_items(list, 0, list.len()) is .Some(spans) {
-        for span in spans { out.push(list[span.0..span.1].clone()) }
-    }
-    out
-}
 
 @inline(never)
 priv fn put(mut c: Client, text: str) { c.out.push_str(text) }
@@ -448,7 +439,7 @@ priv fn open_session(mut s: Server, id: str, method: str, params: str) needs { a
     agent.undo.editor.reads = s.client.reads
     agent.undo.editor.writes = s.client.writes
     let hub = app.mcp.Hub.new(cwd)
-    for server in elements(raw(params, "mcpServers")) { hub.add(string(server, "name"), mcp_entry(server), false) }
+    for server in app.json.items(raw(params, "mcpServers")) { hub.add(string(server, "name"), mcp_entry(server), false) }
     agent.hub.push(move hub)
     s.sessions.push(Session { agent: move agent, titled: !fresh })
     let i = s.sessions.len() - 1
@@ -490,7 +481,7 @@ priv fn mcp_entry(server: str) -> str {
         put(mut out, args)
     }
     let lead: str = if http { ",\"headers\":{" } else { ",\"env\":{" }
-    for pair in elements(raw(server, if http { "headers" } else { "env" })) {
+    for pair in app.json.items(raw(server, if http { "headers" } else { "env" })) {
         put_text(mut out, lead, string(pair, "name"))
         put_text(mut out, ":", string(pair, "value"))
         lead = ","
@@ -561,7 +552,7 @@ priv fn two(mut out: std.bytes.Bytes, lead: u8, n: u64) {
 priv fn prompt(mut c: Client, mut x: Session, id: str, params: str) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let text = std.bytes.Bytes.new()
     let context = std.bytes.Bytes.new()
-    for block in elements(raw(params, "prompt")) {
+    for block in app.json.items(raw(params, "prompt")) {
         let kind = string(block, "type")
         if kind == "text" {
             text.push_str(string(block, "text"))
@@ -607,7 +598,7 @@ priv fn prompt(mut c: Client, mut x: Session, id: str, params: str) needs { app.
 
 /// A file URI as the path in it, short inside `cwd`; other URIs stay.
 @overflow(wrap)
-priv fn place(uri: str, cwd: str) -> str {
+pub fn place(uri: str, cwd: str) -> str {
     if !uri.starts_with("file://") { return uri.clone() }
     let out = std.bytes.Bytes.with_capacity(uri.len())
     let i: u64 = 7
@@ -1139,7 +1130,7 @@ priv fn saved_text(path: str) -> str needs { std.sys.Fs } {
 /// The change as the call asks for it, before it is made.
 priv fn put_planned(mut c: Client, call: app.types.ToolCall, path: str) needs { std.sys.Fs } {
     let content: view str = raw(call.args, "content")
-    let edits = elements(raw(call.args, "edits"))
+    let edits = app.json.items(raw(call.args, "edits"))
     if edits.is_empty() { edits.push(call.args.clone()) }
     let first = true
     put(mut c, ",\"content\":[")
@@ -1227,7 +1218,7 @@ priv fn answers(q: app.question.Ask, result: str) -> app.types.ToolResult {
     let some = false
     let content: view str = if string(result, "action") == "accept" { raw(result, "content") } else { "" }
     for n in 0..q.question_count {
-        let given = elements(raw(content, "q$n"))
+        let given = app.json.items(raw(content, "q$n"))
         given.push(raw(content, "q$n").to_owned())
         given.push(raw(content, "other$n").to_owned())
         out.push("Q: ${q.questions[n]}\nA:")

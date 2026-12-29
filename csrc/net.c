@@ -207,7 +207,7 @@ typedef struct Job {
     Conn *conn;
     atomic_int cancel;
     int fd;  // where the response goes, -1 to only open a connection
-    int shown, redirected, blocked;
+    int shown, blocked;
     size_t body_len;
     char *url, *hdr, *body;
     CURL *easy;
@@ -310,8 +310,8 @@ static int url_host_local(const char *url) {
     }
     return part == 4 && ipv4_local(ip);
 }
-// The model, MCP servers and a proxy may have a name for a local address. A URL for the fetch tool comes from the model: neither it nor a
-// redirect may reach such an address, unless the URL itself is written as one.
+// The model, MCP servers and a proxy may have a name for a local address. A URL for the fetch tool comes from the model: it may not reach
+// such an address, unless it is itself written as one. Where a redirect leads, src/agent.blood decides.
 static int fetches(const Job *j) { return strncmp(j->hdr, "User-Agent:", 11) == 0; }
 int sys_net_proxy(void) {
     static const char *const names[] = {"https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY"};
@@ -321,7 +321,7 @@ int sys_net_proxy(void) {
 static curl_socket_t opensocket_cb(void *ud, curlsocktype purpose, struct curl_sockaddr *address) {
     (void)purpose;
     Job *j = ud;
-    j->blocked = sys_net_local(&address->addr, address->addrlen) && (j->redirected || (fetches(j) && !url_host_local(j->url) && !sys_net_proxy()));
+    j->blocked = sys_net_local(&address->addr, address->addrlen) && fetches(j) && !url_host_local(j->url) && !sys_net_proxy();
     if (j->blocked) return CURL_SOCKET_BAD;
     curl_socket_t fd = socket(address->family, address->socktype, address->protocol);
     if (fd == CURL_SOCKET_BAD) return fd;
@@ -337,10 +337,7 @@ static int closesocket_cb(void *ud, curl_socket_t fd) {
     pthread_mutex_unlock(&g_mu);
     return r;
 }
-static size_t header_cb(char *line, size_t size, size_t n, void *ud) {
-    if (size * n >= 9 && prefix_ci(line, "location:")) ((Job *)ud)->redirected = 1;
-    return size * n;
-}
+
 static int write_all(int fd, const char *p, size_t n) {
     while (n) {
         ssize_t w = write(fd, p, n);
@@ -370,6 +367,9 @@ static int send_piece(Job *j, const char *p, int32_t n) {
 static size_t write_cb(char *p, size_t size, size_t n, void *ud) {
     Job *j = ud;
     n *= size;
+    long code = 0;
+    if (fetches(j)) lib.easy_getinfo(j->easy, CURLINFO_RESPONSE_CODE, &code);
+    if (code > 300 && code < 309) return n;  // what a redirect says is not the page
     for (size_t done = 0, k; j->fd >= 0 && done < n; done += k) {
         k = n - done < CURL_MAX_WRITE_SIZE ? n - done : CURL_MAX_WRITE_SIZE;
         if (!send_piece(j, p + done, (int32_t)k)) return 0;
@@ -390,6 +390,7 @@ static const struct { uint16_t option, value; } ALWAYS[] = {
 static void drop_job(Job *j) { free(j->body); free(j->url); free(j->hdr); free(j); }
 static void run_job(Job *j, CURL **kept) {
     const char *why = load_curl();
+    char moved[2000];
     int get = j->fd >= 0 && !j->body_len;
     // A GET has a handle and a connection of its own: opensocket_cb looks where every connection leads, and one that is used again would not come by there.
     CURL *e = why ? NULL : !get && *kept ? *kept : lib.easy_init();
@@ -407,8 +408,7 @@ static void run_job(Job *j, CURL **kept) {
         OPT(URL, j->url); OPT(HTTPHEADER, list); OPT(WRITEFUNCTION, write_cb); OPT(WRITEDATA, j);
         for (size_t i = 0; i < sizeof(ALWAYS) / sizeof(*ALWAYS); i++) lib.easy_setopt(e, (CURLoption)ALWAYS[i].option, (long)ALWAYS[i].value);
         if (get) {
-            // Only the fetch tool, whose first header is this one. libcurl would repeat a key in a header like x-api-key to any host.
-            OPT(FOLLOWLOCATION, (long)fetches(j)); OPT(MAXREDIRS, 5L); OPT(ACCEPT_ENCODING, "gzip"); OPT(HEADERFUNCTION, header_cb); OPT(HEADERDATA, j);
+            OPT(ACCEPT_ENCODING, "gzip");
             rc = OPT(FORBID_REUSE, 1L);
         } else if (j->fd >= 0) {
             OPT(POST, 1L); OPT(POSTFIELDS, j->body); OPT(POSTFIELDSIZE_LARGE, (curl_off_t)j->body_len);
@@ -420,14 +420,17 @@ static void run_job(Job *j, CURL **kept) {
         if (!rc) rc = OPT(CLOSESOCKETFUNCTION, closesocket_cb);
         if (!rc) rc = lib.easy_perform(e);
         if (rc) why = j->blocked ? "it leads to a local address" : lib.easy_strerror(rc);
+        char *to = NULL;
+        if (!rc && fetches(j)) lib.easy_getinfo(e, CURLINFO_REDIRECT_URL, &to);
+        if (to) snprintf(moved, sizeof moved, "moved to %.1990s", to), why = moved;
     }
     pthread_mutex_lock(&g_mu);
     if (j->conn && j->conn->job == j) j->conn->job = NULL;
     pthread_mutex_unlock(&g_mu);
     if (j->fd >= 0) {
-        char fault[260] = {-1, -1, -1, -1};
+        char fault[2004] = {-1, -1, -1, -1};
         if (!why) send_piece(j, NULL, 0);
-        else write_all(j->fd, fault, 4 + (size_t)snprintf(fault + 4, sizeof(fault) - 4, "%.255s", why));
+        else write_all(j->fd, fault, 4 + (size_t)snprintf(fault + 4, sizeof(fault) - 4, "%.1999s", why));
         close(j->fd);
     }
     if (list) lib.slist_free_all(list);

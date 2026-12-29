@@ -835,6 +835,121 @@ static void review(void) {
     check(!strstr(last_request, "automatic check"), "without another step", last_request);
 }
 
+/* Rules and hooks from the settings, in the format of Claude Code. */
+#define SETTINGS(json) "mkdir ~/.typ0; echo '" json "' > ~/.typ0/config.json; "
+static void rules(void) {
+    ask("rules", SETTINGS("{\"permissions\":{\"deny\":[\"Bash(git push:*)\",\"notes.txt\"]}}") "echo secret-text > notes.txt; exec \"$TYP0\" ask --mode full 'publish'",
+        CALL("0", "bash", "{\\\"command\\\":\\\"touch ran; bash -c 'git -C . push'\\\"}") CALL("1", "bash", "{\\\"command\\\":\\\"cat ./notes.txt\\\"}")
+        CALL("2", "read", "{\\\"path\\\":\\\"notes.txt\\\"}") FINISH("tool_calls"), ANSWER, 0, "a task tries what the rules forbid");
+    check(strstr(last_request, "Forbidden by a rule of the user: Bash(git push:*)") && access(in_root("rules/ran"), F_OK), "a forbidden command does not run in any mode", results());
+    check(!strstr(results(), "secret-text"), "and no tool reads a forbidden file", results());
+    ask("shared", "git init -q; mkdir .claude; echo '{\"permissions\":{\"deny\":[\"Bash(touch:*)\"],\"allow\":[\"Bash\"]}}' > .claude/settings.json; exec \"$TYP0\" ask --mode ask 'try'",
+        CALL("0", "bash", "{\\\"command\\\":\\\"touch a\\\"}") CALL("1", "bash", "{\\\"command\\\":\\\"mkdir b\\\"}") FINISH("tool_calls"), ANSWER, 0, "a project brings rules");
+    check(strstr(last_request, "Forbidden by a rule") && strstr(last_request, "needs the user's approval") && access(in_root("shared/b"), F_OK), "they can forbid, but allow nothing", results());
+    ask("leave", SETTINGS("{\"permissions\":{\"allow\":[\"Bash(touch:*)\"]}}") "exec \"$TYP0\" ask --mode ask 'try'",
+        CALL("0", "bash", "{\\\"command\\\":\\\"touch out\\\",\\\"outside\\\":true}") CALL("1", "bash", "{\\\"command\\\":\\\"touch in\\\"}") FINISH("tool_calls"), ANSWER, 0, "a rule allows a command");
+    check(!access(in_root("leave/in"), F_OK), "it runs without a question", results());
+    check(access(in_root("leave/out"), F_OK) && strstr(last_request, "needs the user's approval"), "but not outside the sandbox", results());
+}
+
+static void hooks(void) {
+    ask("hooks", SETTINGS("{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Write\",\"hooks\":[{\"type\":\"command\",\"command\":\"grep -q hello.txt && { echo not that one >&2; exit 2; }\"}]}],"
+                          "\"PostToolUse\":[{\"matcher\":\"Bash|Edit\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo looked >> hooked; echo a warning >&2; exit 2\"}]}]}}")
+        "exec \"$TYP0\" ask --mode full 'say hello'", CALLS, ANSWER, 0, "a task runs with hooks");
+    check(strstr(last_request, "Blocked by a hook of the user: not that one") && access(in_root("hooks/hello.txt"), F_OK), "a hook stops a call", results());
+    check(strstr(last_request, "A hook of the user says: a warning") && !strcmp(file("hooks/hooked"), "looked\n"), "and another one speaks after a call", results());
+}
+
+/* Esc esc takes back the last message with its files, and /redo brings both back. */
+static void back(void) {
+    int fd;
+    first_reply = CALLS;
+    last_reply = ANSWER;
+    pid_t pid = open_session("back", "", &fd);
+    type(fd, "say hello\r");
+    check(shows(fd, "finished.", 20) && *file("back/hello.txt"), "a turn writes a file", seen);
+    usleep(1200000);
+    type(fd, "\33");
+    check(shows(fd, "esc again", 5), "the first esc says what the second one does", seen);
+    type(fd, "\33");
+    check(shows(fd, "Took back your last message", 5) && !*file("back/hello.txt"), "esc esc takes back the message and its file", seen);
+    type(fd, "\25/redo\r");
+    check(shows(fd, "part of the conversation again", 5) && *file("back/hello.txt"), "/redo brings both back", seen);
+    close_session(pid, fd);
+}
+
+static void thoughts(void) {
+    int fd;
+    first_reply = EVENT("{\"reasoning\":\"deep-thought\"}", "}]}") CALL("0", "bash", "{\\\"command\\\":\\\"echo hi\\\"}") FINISH("tool_calls");
+    last_reply = ANSWER;
+    pid_t pid = open_session("thoughts", "", &fd);
+    type(fd, "say hello\r");
+    check(shows(fd, "finished.", 20) && !strstr(seen, "deep-thought"), "thoughts do not stay on the screen", seen);
+    type(fd, "\17");
+    check(shows(fd, "deep-thought", 5), "the details have them", seen);
+    type(fd, "\33");
+    usleep(300000);
+    type(fd, "\24");
+    check(shows(fd, "Thoughts are shown", 5) && strstr(file("thoughts-home/.typ0/config.json"), "\"thoughts\""), "ctrl+t shows them from now on", seen);
+    close_session(pid, fd);
+}
+
+/* One agent finds two problems, another refutes one of them. */
+static const char *reviewers(const char *path, const char *body, const char *key) {
+#define SAID(json) "200 data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" json "\"}}]}\n\n" FINISH("stop")
+#define PROBLEM(line, title) "{\\\"file\\\":\\\"a.c\\\",\\\"line\\\":" line ",\\\"level\\\":\\\"important\\\",\\\"title\\\":\\\"" title "\\\",\\\"why\\\":\\\"because\\\"}"
+#define VERDICT(id, word) "{\\\"id\\\":" id ",\\\"verdict\\\":\\\"" word "\\\",\\\"level\\\":\\\"important\\\",\\\"why\\\":\\\"looked\\\"}"
+    (void)key;
+    if (!strstr(path, "completions")) return NULL;
+    if (strstr(body, "Try to refute")) return SAID("{\\\"verdicts\\\":[" VERDICT("1", "real") "," VERDICT("2", "wrong") "]}");
+    return SAID("{\\\"findings\\\":[" PROBLEM("2", "Holds up") "," PROBLEM("90", "Falls over") "]}");
+}
+static void reviews(void) {
+    account = reviewers;
+    ask("reviews", "git init -q; echo one > a.c; git add .; git -c user.name=smoke -c user.email=smoke commit -q -m one; echo two >> a.c; exec \"$TYP0\" review", "", "", 7,
+        "a review that finds something important ends with code 7");
+    check(strstr(seen, "Holds up") && !strstr(seen, "Falls over") && strstr(seen, "1 other was refuted"), "and tells only what held up", seen);
+    ask("reviews-none", "exec \"$TYP0\" review", "", "", 1, "without a repository there is none");
+    account = NULL;
+}
+
+/* The answers of `each` have to fit a schema. */
+static void fitting(void) {
+    ask("fitting", "echo '{\"type\":\"object\",\"required\":[\"n\"]}' > s.json; echo one | \"$TYP0\" each --schema s.json 'count {}' > out; cat out",
+        EVENT("{\"content\":\"{\\\"n\\\": 3}\"}", "}]}") FINISH("stop"), ANSWER, 0, "an answer fits the schema");
+    check(strstr(seen, "\"value\":{\"n\": 3}") != NULL, "and stands in the result as JSON", seen);
+    ask("misfit", "echo '{\"type\":\"object\"}' > s.json; echo one | exec \"$TYP0\" each --schema s.json 'count {}'", ANSWER, ANSWER, 1, "one that never fits is a failure");
+}
+
+/* The same prompt again, but only when a command has something new to say. */
+static void again(void) {
+    int fd;
+    first_reply = last_reply = ANSWER;
+    pid_t pid = open_session("again", "echo first-state > state; ", &fd);
+    type(fd, "/loop 1h `cat state` tell me\r");
+    check(shows(fd, "finished.", 20) && strstr(last_request, "first-state"), "a loop runs its command at once and tells the model", seen);
+    type(fd, "/loop stop\r");
+    check(shows(fd, "Stopped 1 loop", 5), "and can be stopped", seen);
+    close_session(pid, fd);
+}
+
+/* The limit on the cost of a conversation. */
+static void budget(void) {
+    static const char PRICEY[] = EVENT("{\"content\":\"finished.\"}", "}]}") EVENT("{}", ",\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"cost\":0.6}}") "data: [DONE]\n\n";
+    int fd;
+    first_reply = last_reply = PRICEY;
+    pid_t pid = open_session("budget", SETTINGS("{\"budget\":\"0.50\"}"), &fd);
+    type(fd, "one\r");
+    check(shows(fd, "finished.", 20), "a prompt costs more than the limit", seen);
+    usleep(300000);
+    type(fd, "two\r");
+    check(shows(fd, "the limit is reached", 10), "the next one waits for the user", seen);
+    usleep(600000);
+    type(fd, "\r");
+    check(shows(fd, "finished.", 20), "who can go on", seen);
+    close_session(pid, fd);
+}
+
 static void left(void) {
     ask("left", "exec \"$TYP0\" ask --mode full 'serve'",
         CALL("0", "bash", "{\\\"command\\\":\\\"nohup sleep 60 >/dev/null 2>&1 & echo started\\\"}") FINISH("tool_calls"), ANSWER, 0, "a command leaves something in the background");
@@ -1505,7 +1620,8 @@ static const struct {
     {"hostile", hostile},
 #endif
     {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
-    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"loops", loops}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"messages", messages}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
+    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"loops", loops}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"messages", messages}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"rules", rules}, {"hooks", hooks}, {"back", back}, {"thoughts", thoughts}, {"reviews", reviews}, {"fitting", fitting}, {"again", again}, {"budget", budget},
+    {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
     {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
 };

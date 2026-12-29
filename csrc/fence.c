@@ -133,6 +133,7 @@ static void discard(struct fence *f) {
 int fence_enter(const struct fence *f) { return enter(f->code, f->size); }
 
 const char *fence_wrapper(const struct fence *f) { return f->state == WRAPPED ? f->text + 1 : NULL; }
+const char *fence_profile(const struct fence *f) { return f->text + 1; }
 
 // Other programs keep sockets in the user's temporary folder that lead out of the sandbox. Commands get a folder in it, the only one with sockets
 // that they may connect to.

@@ -3,6 +3,7 @@ namespace app.commands
 
 pub enum Command {
     Help, Clear, New, Resume, Model, Effort, Mode, Undo, Copy, Compact, Login, Logout, Status, Diff, Init, Version, Theme, Credits, Type, Fork, Monitor, Rename, Export, Quit, Redo, Remember, Sandbox, Check, Race, Doctor
+    Cost, Context, Rules, Review, Loop
     Unknown(str)
 }
 
@@ -41,59 +42,69 @@ pub fn parse(line: str) -> Option<(Command, str)> {
         4 => .Model,
         5 => .Effort,
         6 => .Mode,
-        7 => .Sandbox,
-        8 => .Undo,
-        9 => .Redo,
-        10 => .Diff,
-        11 => .Copy,
-        12 => .Compact,
-        13 => .Fork,
-        14 => .Rename,
-        15 => .Export,
-        16 => .Init,
-        17 => .Remember,
-        18 => .Race,
-        19 => .Check,
-        20 => .Monitor,
-        21 => .Login,
-        22 => .Logout,
-        23 => .Credits,
-        24 => .Theme,
-        25 => .Status,
-        26 => .Doctor,
-        27 => .Type,
-        28 => .Version,
-        29 => .Quit,
+        7 => .Rules,
+        8 => .Sandbox,
+        9 => .Undo,
+        10 => .Redo,
+        11 => .Diff,
+        12 => .Review,
+        13 => .Copy,
+        14 => .Compact,
+        15 => .Context,
+        16 => .Cost,
+        17 => .Fork,
+        18 => .Rename,
+        19 => .Export,
+        20 => .Init,
+        21 => .Remember,
+        22 => .Loop,
+        23 => .Race,
+        24 => .Check,
+        25 => .Monitor,
+        26 => .Login,
+        27 => .Logout,
+        28 => .Credits,
+        29 => .Theme,
+        30 => .Status,
+        31 => .Doctor,
+        32 => .Type,
+        33 => .Version,
+        34 => .Quit,
         _ => .Unknown(word.to_owned()),
     }
     .Some((cmd, rest))
 }
 
 /// Every command, for the menu: name with slash, description, category.
-priv const CMD_NAMES: [str; 30] = [
-    "/help", "/clear", "/new", "/resume", "/model", "/effort", "/mode", "/sandbox", "/undo", "/redo", "/diff", "/copy", "/compact", "/fork",
-    "/rename", "/export", "/init", "/remember", "/race", "/check", "/monitor", "/login", "/logout", "/credits", "/theme", "/status", "/doctor", "/type",
-    "/version", "/quit",
+priv const CMD_COUNT: u64 = 35
+priv const CMD_NAMES: [str; 35] = [
+    "/help", "/clear", "/new", "/resume", "/model", "/effort", "/mode", "/rules", "/sandbox", "/undo", "/redo", "/diff", "/review", "/copy",
+    "/compact", "/context", "/cost", "/fork", "/rename", "/export", "/init", "/remember", "/loop", "/race", "/check", "/monitor", "/login", "/logout",
+    "/credits", "/theme", "/status", "/doctor", "/type", "/version", "/quit",
 ]
-priv const CMD_ABOUTS: [str; 30] = [
-    "show the available slash commands", "start a fresh conversation", "start a new session", "reopen a saved session",
-    "choose the model to use", "set the reasoning effort", "choose the permission mode", "choose what commands may touch",
-    "take back the last turn's file changes; /undo 3, /undo list", "bring back what /undo took", "show the working tree diff",
-    "copy the latest reply", "summarize the conversation", "fork the session from an earlier prompt", "give the session a title",
+priv const CMD_ABOUTS: [str; 35] = [
+    "show the available slash commands", "start a fresh conversation", "start a new session", "reopen a saved session", "choose the model to use",
+    "set the reasoning effort", "choose the permission mode", "what is always allowed, asked about or forbidden; /rules deny git push",
+    "choose what commands may touch", "take back the last turn's file changes; /undo 3, /undo list", "bring back what /undo or esc esc took",
+    "look through the changes, file by file", "have fresh agents look for bugs in your changes, and others refute them", "copy the latest reply",
+    "summarize the conversation; /compact the API design keeps that in detail", "show what fills the context window",
+    "show what this conversation has cost; /cost 5 sets a limit in dollars", "fork the session from an earlier prompt", "give the session a title",
     "write the conversation as Markdown", "create a project instructions file", "add a sentence to what every session starts with",
-    "several tries at once in copies, the first that passes a check wins", "a command that must succeed before a turn ends", "list background jobs and stop one", "connect a provider: OpenAI, Anthropic, Ollama, your own server",
-    "sign out of a provider", "show the remaining gateway credits", "choose the color theme", "show configuration and session details",
-    "check that everything works here", "show the session blood type", "show the version", "exit the session",
+    "repeat a prompt; /loop 10m `gh run list` tell me what broke", "several tries at once in copies, the first that passes a check wins",
+    "a command that must succeed before a turn ends", "list background jobs and stop one",
+    "connect a provider: OpenAI, Anthropic, Ollama, your own server", "sign out of a provider", "show the remaining gateway credits",
+    "choose the color theme", "show configuration and session details", "check that everything works here", "show the session blood type",
+    "show the version", "exit the session",
 ]
-priv const CMD_TAILS: [str; 30] = [
-    "General", "General", "Session", "Session", "Model", "Model", "General", "General", "Workspace", "Workspace", "Workspace", "General",
-    "Session", "Session", "Session", "Session", "Workspace", "General", "Workspace", "Workspace", "Session", "Account", "Account", "Account", "General",
-    "General", "General", "General", "General", "General",
+priv const CMD_TAILS: [str; 35] = [
+    "General", "General", "Session", "Session", "Model", "Model", "General", "Workspace", "General", "Workspace", "Workspace", "Workspace",
+    "Workspace", "General", "Session", "Session", "Session", "Session", "Session", "Session", "Workspace", "General", "Session", "Workspace",
+    "Workspace", "Session", "Account", "Account", "Account", "General", "General", "General", "General", "General", "General",
 ]
 
 pub fn items() -> Vec<app.menu.Item> {
-    let out = Vec.with_capacity<app.menu.Item>(30)
-    for i in 0..30 {
+    let out = Vec.with_capacity<app.menu.Item>(CMD_COUNT)
+    for i in 0..CMD_COUNT {
         out.push(app.menu.Item {
             name: CMD_NAMES[i],
             about: CMD_ABOUTS[i],
@@ -111,8 +122,8 @@ pub fn help_rows(cols: u64) -> Vec<str> {
     let cats: [str; 6] = ["Session", "Model", "Workspace", "Account", "General", "Keys"]
     let keys: [str; 4] = [
         "@ files · / commands · ! shell · enter send · tab complete · esc cancel",
-        "shift+enter or ctrl+j new line · ↑↓ history · shift+tab mode",
-        "ctrl+o last turn in full · ctrl+r search prompts · ctrl+v picture",
+        "shift+enter or ctrl+j new line · ↑↓ history · shift+tab mode · esc esc take back the last message",
+        "ctrl+o last turn in full · ctrl+t thoughts · ctrl+r search prompts · ctrl+v picture",
         "ctrl+g editor · ctrl+c cancel/quit · ctrl+d quit",
     ]
     for c in 0..6 {
@@ -126,7 +137,7 @@ pub fn help_rows(cols: u64) -> Vec<str> {
             }
             continue
         }
-        for i in 0..30 {
+        for i in 0..CMD_COUNT {
             if CMD_TAILS[i] != cats[c] { continue }
             let l = CMD_NAMES[i].len()
             let pad = std.text.repeat(" ", if l < 12 { 14 - l } else { 2 })

@@ -522,7 +522,8 @@ priv fn unsafe_syntax(b: [u8]) -> bool {
         // Where the shell reads quotes in another way than the functions here: comments, heredocs and $'\''.
         let next: u8 = if i + 1 < n { b[i + 1] } else { 0 }
         if (c == '#' && (i == 0 || one_of(" \t\n;|&", b[i - 1]))) || (c == '<' && next == '<') || (c == '$' && next == '\'') { return true }
-        if c == '`' { return true }
+        // Brackets make functions, which give a name another meaning.
+        if c == '`' || c == '(' || c == ')' { return true }
         if c == '&' {
             if i + 1 < n && b[i + 1] == '&' { i += 2; continue }
             if i + 1 < n && b[i + 1] == '>' { i += 1; continue }
@@ -649,6 +650,66 @@ pub fn read_only(command: str) -> bool {
         pos = seg.next
     }
     any
+}
+
+/// One command of a line, as its words.
+pub struct Part { pub words: Vec<str>, pub reads: bool }
+
+/// The commands of a line. None when it holds more than plain commands: substitutions, files that it writes, other shells to run it.
+@overflow(wrap)
+pub fn clear_parts(command: str) -> Option<Vec<Part>> {
+    let b: [u8] = command
+    if unsafe_syntax(b) { return .None }
+    let out: Vec<Part> = []
+    let pos: u64 = 0
+    let buf = std.bytes.Bytes.new()
+    while next_segment(b, pos) is .Some(seg) {
+        pos = seg.next
+        let part = b[seg.start..seg.end]
+        let words = words_of(part, mut buf)
+        if !words.is_empty() { out.push(Part { words: words, reads: segment_read_only(part, mut buf) }) }
+    }
+    .Some(out)
+}
+
+priv fn words_of(part: [u8], mut buf: std.bytes.Bytes) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while next_word(part, mut at, mut buf) { out.push(std.text.from_utf8_lossy(buf.view_of())) }
+    out
+}
+
+/// Words that stand before a command and run it.
+priv const RUNNERS: str = "env\x00time\x00nohup\x00sudo\x00doas\x00command\x00exec\x00xargs\x00timeout\x00nice\x00watch\x00builtin\x00-exec\x00-execdir\x00then\x00do\x00else\x00elif\x00if\x00while\x00until\x00!\x00eval\x00setsid\x00stdbuf\x00coproc\x00arch\x00caffeinate\x00<*\x00>*\x001>*\x002>*\x00&>*"
+
+/// Every command that a line may run, also inside of quotes, substitutions and other shells, without what stands before it. Some may be none:
+/// this is for rules that forbid.
+pub fn all_parts(command: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let buf = std.bytes.Bytes.new()
+    let plain = command.replace("\\\n", " ")
+    // Once as the shell reads it, and once with a new command after each quote and bracket.
+    let bare = plain.clone()
+    for mark in ["\"", "'", "`", "(", ")", "{", "}"] { bare = bare.replace(mark, ";") }
+    for text in [plain, bare] {
+        for line in text.replace("&", ";").split("\n") {
+            let b: [u8] = line
+            let pos: u64 = 0
+            while next_segment(b, pos) is .Some(seg) {
+                pos = seg.next
+                let words = words_of(b[seg.start..seg.end], mut buf)
+                // Behind a program that runs another one, that one can be any of the next words.
+                let open: u64 = 0
+                for i in 0..words.len() {
+                    // The start of those is enough: no rule is longer.
+                    if i == 0 || i < open { out.push([words[k].clone() for k in i..if i == 0 { words.len() } else { std.num.min(i + 24, words.len()) }]) }
+                    let runs = listed(words[i], RUNNERS) && (i < open || i == 0 || words[i].starts_with("-exec"))
+                    if runs || (var_prefix(words[i]) && (i < open || i == 0)) { open = i + 12 }
+                }
+            }
+        }
+    }
+    out
 }
 
 priv fn unclear(word: str) -> bool {

@@ -2,8 +2,11 @@
 namespace app.tui
 
 priv const SPINNER_MS: u64 = 500
+priv const THOUGHT_ROWS: u64 = 4
 priv const NOTE_MS: u64 = 3000
 priv const EXIT_ARM_MS: u64 = 2000
+/// So long after the first esc a second one takes the last message back.
+priv const BACK_ARM_MS: u64 = 2000
 priv const QUIET_MS: u64 = 400
 priv const TYPING_MS: u64 = 800
 priv const NO_OPTION: u64 = 9
@@ -18,7 +21,7 @@ priv const WHOLE_OUTPUTS: u64 = 40
 priv const HINT_TEXT: str = "interactive mode needs a terminal; use `ask` for a single request"
 
 /// Changes since the last commit, also staged ones, and files that git does not know yet.
-priv const DIFF: str = "d='git --no-pager diff --color=always'; $$d HEAD 2>/dev/null || $$d; git ls-files -oz --exclude-standard | xargs -0 -n1 $$d --no-index -- /dev/null"
+priv const DIFF: str = "d='git -c core.quotepath=off --no-pager diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/'; { $$d HEAD 2>/dev/null || $$d; git ls-files -oz --exclude-standard | xargs -0 -n1 $$d --no-index -- /dev/null; } 2>/dev/null"
 
 priv const SKILL: str = "Skill"
 priv const LEFT: str = "as you left them:\n"
@@ -39,11 +42,19 @@ priv const MENU_UNDO: u8 = 14
 priv const MENU_SANDBOX: u8 = 11
 priv const MENU_HISTORY: u8 = 12
 priv const MENU_SESSIONS: u8 = 13
+priv const MENU_COST: u8 = 15
+priv const MENU_RULES: u8 = 16
+priv const MENU_LOOPS: u8 = 17
+/// Puts standard input on the clipboard of the computer that the user sits at, or fails.
+priv const COPY: str = "{ if [ -n \"$$SSH_CONNECTION\" ]; then false; elif command -v pbcopy; then pbcopy; elif [ -n \"$$WAYLAND_DISPLAY\" ]; then wl-copy; elif [ -n \"$$DISPLAY\" ]; then xclip -selection clipboard || xsel -ib; else false; fi || { [ -n \"$$TMUX\" ] && tmux load-buffer -w -; } } >/dev/null 2>&1 && echo 1"
 
 priv struct Mention {
     at: u64 = 0
     query: str = ""
 }
+
+/// What esc esc took: messages, and whether their file changes went too.
+priv struct Taken { msgs: Vec<app.types.Msg>, files: bool }
 
 priv struct App {
     a: app.agent.Agent,
@@ -86,6 +97,8 @@ priv struct App {
     job_log: Vec<app.types.ToolResult> = []
     detail_rows: Vec<str> = []
     detail_top: u64 = 0
+    /// It takes the place of the details.
+    viewer: Option<app.viewer.Viewer> = .None
     help_hint: bool = true
     title_shown: u8 = 0
     branch: str = ""
@@ -98,6 +111,10 @@ priv struct App {
     spin_beat: u64 = 0
     esc_deadline: u64 = 0
     armed_until: u64 = 0
+    /// Until then another esc takes back the last message.
+    back_until: u64 = 0
+    /// For /redo, the latest at the end. The next prompt ends it.
+    taken: Vec<Taken> = []
     /// The program asks for a key: `secret` takes the keys, and `comp` keeps what the user wanted to say.
     login: bool = false
     /// The question has closed a moment ago, and nothing was typed since.
@@ -170,6 +187,12 @@ priv struct App {
     pending_eof: bool = false
     prompts_loaded: bool = false
     picker: Option<app.picker.Picker> = .None
+    loops: app.loops.Loops = app.loops.Loops {}
+    review: Option<app.review.Review> = .None
+    /// The user wants what it finds repaired.
+    repair: bool = false
+    /// The last one has found something.
+    found: bool = false
     /// The input as it is on disk, and when to save it next, 0 for not at all.
     draft: str = ""
     draft_due: u64 = 0
@@ -397,7 +420,7 @@ priv fn app_spinner_word(a: App, now: u64) -> str {
     if a.a.has_retry { return "Trying again in ${app.activity.time_text(app_now_sub(a.a.retry_deadline, now) + 999)}, esc stops, /model asks another" }
     match a.a.phase {
         .Waiting => "Working",
-        .Tools => if a.a.looking { "Keeping a way back for /undo" } else { "Running" },
+        .Tools => if a.a.looking { "Keeping a way back for /undo" } else if a.a.settling { "Asking ${a.a.servers()}" } else { "Running" },
         .Approval => "Running",
         .Question => "Waiting",
         .Compacting => "Working",
@@ -406,35 +429,25 @@ priv fn app_spinner_word(a: App, now: u64) -> str {
     }
 }
 
-priv fn app_est_tokens(text: str) -> u64 {
-    let total: u64 = 0
-    let span: u64 = 0
-    for i in 0..text.len() {
-        if app_is_space(text.byte(i)) {
-            if span > 0 {
-                total = std.u64.saturating_add(total, (span + 3) / 4)
-                span = 0
-            }
-        } else {
-            span = std.u64.saturating_add(span, 1)
-        }
-    }
-    if span > 0 {
-        total = std.u64.saturating_add(total, (span + 3) / 4)
-    }
-    total
-}
-
 priv fn app_turn_usage(ui: App, used: app.types.Usage) -> app.types.Usage {
-    let out = if used.output > 0 { used.output } else { app_est_tokens(ui.cur_reply) }
-    app.types.Usage { input: used.input, output: out }
+    app.types.Usage { input: used.input, output: std.u64.saturating_add(used.output, ui.a.coming()) }
 }
 
 @inline(never)
 priv fn app_build_frame(mut ui: App, now: u64) -> app.screen.Frame needs { app.sys.C } {
     let cols = ui.scr.cols
     let live: Vec<str> = []
+    if std.mem.take(mut ui.viewer) is .Some(v) {
+        let rows = v.view(cols, std.num.max(ui.scr.rows, 6) - 1)
+        ui.viewer = .Some(v)
+        return app.screen.Frame { commit: [], live: rows, row: 0, col: 0, hidden: true }
+    }
     if ui.under is .Some(_) {
+        // The thoughts in it grow.
+        if ui.a.phase == .Streaming && ui.job_log.is_empty() && now / (SPINNER_MS / 2) != ui.spin_beat {
+            ui.spin_beat = now / (SPINNER_MS / 2)
+            app_fill_detail(mut ui)
+        }
         let view_h = std.num.max(1u64, ui.scr.rows.saturating_sub(2))
         let total = ui.detail_rows.len()
         let top = std.num.min(ui.detail_top, total.saturating_sub(view_h))
@@ -462,7 +475,7 @@ priv fn app_build_frame(mut ui: App, now: u64) -> app.screen.Frame needs { app.s
     }
     let showing = false
     if ui.a.phase == .Tools || ui.a.phase == .Approval {
-        let calls = app_model_calls(ui)
+        let calls = app_live_calls(ui)
         if !calls.is_empty() {
             showing = true
             if has_body { app_live_gap(mut live) }
@@ -478,6 +491,11 @@ priv fn app_build_frame(mut ui: App, now: u64) -> app.screen.Frame needs { app.s
     }
     let tasks = ui.a.task_rows(cols)
     app_live_add(mut live, move tasks)
+    if ui.review is .Some(r) {
+        app_live_gap(mut live)
+        app_live_add(mut live, r.rows(cols))
+        app_live_gap(mut live)
+    }
     if ui.has_approval && !ui.login && !app.login.is_line(ui.comp.text) {
         app_live_gap(mut live)
         if !ui.queued.is_empty() { app_waiting_rows(ui.queued, WAITS, cols, mut live) }
@@ -496,6 +514,11 @@ priv fn app_build_frame(mut ui: App, now: u64) -> app.screen.Frame needs { app.s
             ui.spin_word = word
         }
         app_push_row(mut live, ui.spin_row.clone())
+        if ui.a.cfg.thoughts && ui.spinner_word == "Thinking" && ui.scr.rows >= 16 {
+            let rows = app.activity.thoughts(ui.a.thinking(), cols)
+            rows.drop_front(rows.len().saturating_sub(THOUGHT_ROWS))
+            app_live_add(mut live, rows)
+        }
         if ui.a.tries > 0 && (ui.a.phase == .Waiting || ui.a.phase == .Compacting) {
             let tries = if ui.a.tries == 1 { "" } else { " (${ui.a.tries} times)" }
             app_push_row(mut live, app.width.fit(app.style.paint(app.style.DIM, "  ${ui.a.retry_why.replace("\n", " ")}$tries"), cols))
@@ -640,7 +663,7 @@ priv fn app_draw(mut ui: App, now: u64) needs { app.sys.C } {
 priv fn app_should_paint(a: App, now: u64) -> bool {
     // Every word that arrives is painted; words that arrive together share a paint.
     if a.paint_dirty || a.stream_dirty { return true }
-    if app_busy(a) || a.check.busy() {
+    if app_busy(a) || a.check.busy() || a.review is .Some(_) {
         if a.last_blink != now / SPINNER_MS { return true }
     }
     false
@@ -659,7 +682,11 @@ priv fn app_timeout(a: App, now: u64) -> i32 needs { app.sys.C } {
     if agent_ms >= 0 {
         best = agent_ms.to_i64()
     }
-    if app_busy(a) || a.check.busy() {
+    if a.review is .Some(r) {
+        let ms = r.timeout_ms()
+        if ms >= 0 && (best < 0 || ms.to_i64() < best) { best = ms.to_i64() }
+    }
+    if app_busy(a) || a.check.busy() || a.review is .Some(_) {
         let r = (SPINNER_MS - (now % SPINNER_MS)).to_i64()
         if best < 0 || r < best { best = r }
     }
@@ -672,6 +699,9 @@ priv fn app_timeout(a: App, now: u64) -> i32 needs { app.sys.C } {
     if a.draft_due > 0 { best = app_min_due(best, a.draft_due, now) }
     if a.armed_until > 0 { best = app_min_due(best, a.armed_until, now) }
     if a.quiet_until > now { best = app_min_due(best, a.quiet_until, now) }
+    let again = a.loops.timeout_ms(now)
+    // One that is due waits for the end of the turn.
+    if again >= 0 && (best < 0 || again < best) { best = std.num.max(again, 20) }
     if best < 0 { return -1 }
     if best > 2_000_000_000 { return 2_000_000_000 }
     best.to_i32()
@@ -826,6 +856,50 @@ priv fn app_sync_menu(mut ui: App) needs { std.sys.Fs, std.sys.Env } {
 priv fn app_sync_context(mut ui: App) needs { std.sys.Fs, std.sys.Env } {
     let set = app.providers.route(ui.a.cfg, ui.a.cfg.model).context
     ui.a.context = if set > 0 { set } else { ui.catalog.context_of(ui.a.cfg.model) }
+    ui.a.set_rate(ui.catalog.price_of(ui.a.cfg))
+}
+
+/// A limit counts only what somebody says the requests cost.
+priv fn app_need_prices(mut ui: App) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if ui.a.budget > 0 && app.catalog.unpriced(ui.a.cfg, ui.a.cfg.model) { ui.catalog.start_prices(ui.a.cfg) }
+}
+
+/// What the conversation has cost, or with an amount the most that it may.
+@inline(never)
+priv fn app_cmd_cost(mut ui: App, asked: str, now: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let rest = if asked.starts_with("limit ") { asked[6..].trim() } else { asked.clone() }
+    if !rest.is_empty() {
+        let off = rest == "off" || rest == "none"
+        let limit = app.cli.dollars(rest)
+        if !off && limit == 0 {
+            app_notice_block(mut ui, "Say it in dollars, like /cost 5, or /cost off", true)
+            return
+        }
+        ui.a.budget = limit
+        ui.a.cfg.budget = limit
+        if !app.config.save("budget", if off { "" } else { rest }) { app_notice_block(mut ui, "Could not save the limit", true) }
+        app_need_prices(mut ui)
+        app_notice_block(mut ui, if off { "No limit on the cost" } else { "Each conversation stops and asks at ${app.activity.cost_text(limit)}. This one has cost ${app.activity.cost_text(ui.a.spent)}." }, false)
+        if !ui.a.is_spent() { app_go_on(mut ui, now) }
+        return
+    }
+    let u = ui.a.ended
+    let text = "${app.activity.cost_text(ui.a.spent)} in this conversation${if ui.a.budget > 0 { ", of ${app.activity.cost_text(ui.a.budget)} at most" } else { ". /cost 5 sets a limit" }}"
+    if u.input > 0 { text.push("\n${app.activity.cost_text(u.cost)} in the last turn: ${app.activity.count_text(u.input)} tokens in, ${std.num.min(u.cached, u.input) * 100 / u.input}% of them from the cache, ${app.activity.count_text(u.output)} out") }
+    let prices = if app.models.priced(ui.catalog.models, ui.a.cfg.model) is .Some(m) { app.models.prices(m) } else if ui.catalog.price_of(ui.a.cfg) is .Some(m) { app.models.prices(m) } else { "" }
+    if !prices.is_empty() { text.push("\n$prices for a million tokens in / out with ${app.models.short_name(ui.a.cfg.model)}") }
+    if ui.a.cfg.model.starts_with("${app.chatgpt.NAME}/") { text.push("\nRequests on your ChatGPT plan have no price") } else if ui.a.cost_open() { text.push("\nNobody says what some requests have cost, so there may be more") }
+    app_notice_block(mut ui, text, false)
+}
+
+/// The limit is reached: the user decides, and typing goes to the prompt.
+priv fn app_open_cost_menu(mut ui: App, now: u64) {
+    app_show_menu(mut ui, "the limit is reached", [
+        app.menu.Item { name: "go on", about: "with another ${app.activity.cost_text(ui.a.cfg.budget)} for this conversation", value: "more" },
+        app.menu.Item { name: "no limit", about: "for this conversation", value: "off" },
+        app.menu.Item { name: "stop here", about: "/cost 10 goes on later", value: "" },
+    ], "", 3, MENU_COST)
+    ui.fresh_until = std.u64.saturating_add(now, QUIET_MS)
 }
 
 priv fn app_models_items(ui: App) -> Vec<app.menu.Item> {
@@ -1175,20 +1249,7 @@ priv fn app_finish_bang(mut ui: App, code: i32) needs { std.sys.Fs, std.sys.Env 
 
 @inline(never)
 priv fn app_poll_diff(mut ui: App) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
-    let h = ui.diff_h
-    let buf: [u8; 8192] = [0; 8192]
-    let n = app.sys.C.proc_read(h, mut buf)
-    while n > 0 {
-        ui.diff_buf.push_bytes(buf[0..std.num.min(n.to_u64(), 8192)])
-        if ui.diff_buf.len() > BANG_BYTES {
-            app.sys.C.proc_kill(h)
-            break
-        }
-        n = app.sys.C.proc_read(h, mut buf)
-    }
-    let code = app.sys.C.proc_exit(h)
-    if n >= 0 && code == -1 { return }
-    app.sys.C.proc_close(h)
+    let code = app.command.drain(ui.diff_h, mut ui.diff_buf, BANG_BYTES) ?? return
     ui.diff_h = -1
     if !ui.bang.is_empty() {
         app_finish_bang(mut ui, code)
@@ -1196,18 +1257,15 @@ priv fn app_poll_diff(mut ui: App) needs { app.sys.C, std.sys.Fs, std.sys.Env } 
     }
     let text = std.text.from_utf8_lossy(ui.diff_buf.view_of())
     ui.diff_buf.clear()
-    let cols = ui.scr.cols
-    if text.trim().is_empty() {
+    let own = [app.viewer.between(std.path.relative(ui.cwd, c.0), c.1, c.2) for c in ui.a.undo.log.sum()]
+    let v = app.viewer.Viewer { sets: [app.viewer.split(text), own] }
+    if v.sets[0].is_empty() { v.set = 1 }
+    if v.sets[v.set].is_empty() || ui.under is .Some(_) {
         app_notice_block(mut ui, "No changes", false)
         return
     }
-    let rows: Vec<str> = []
-    let lines = text.split("\n")
-    for line in lines {
-        let clean = line.trim_end()
-        app_push_row(mut rows, app.width.fit(clean, cols))
-    }
-    app_commit_block(mut ui, rows)
+    app_toggle_detail(mut ui)
+    ui.viewer = .Some(v)
     ui.paint_dirty = true
 }
 
@@ -1260,14 +1318,7 @@ priv fn app_start_clip(mut ui: App, now: u64) needs { app.sys.C } {
 
 @inline(never)
 priv fn app_poll_clip(mut ui: App, now: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
-    let buf: [u8; 8192] = [0; 8192]
-    let n = app.sys.C.proc_read(ui.clip_h, mut buf)
-    while n > 0 {
-        ui.clip_buf.push_bytes(buf[0..std.num.min(n.to_u64(), 8192)])
-        n = app.sys.C.proc_read(ui.clip_h, mut buf)
-    }
-    if n >= 0 && app.sys.C.proc_exit(ui.clip_h) == -1 { return }
-    app.sys.C.proc_close(ui.clip_h)
+    let _ = app.command.drain(ui.clip_h, mut ui.clip_buf, BANG_BYTES) ?? return
     ui.clip_h = -1
     let text = std.text.from_utf8_lossy(ui.clip_buf.view_of()).trim_end()
     let path = text[(text.rfind("\n") ?? 0)..].trim()
@@ -1343,6 +1394,7 @@ priv fn app_parse_mode_name(s: str) -> Option<app.types.Mode> {
 /// Here a user watches: failures may last until esc, and prompts that wait can go back.
 priv fn app_own(mut a: app.agent.Agent) {
     a.hold_queue = true
+    a.watched = true
     a.retry_budget_ms = 0
 }
 
@@ -1359,6 +1411,7 @@ priv fn app_replace_agent(mut ui: App, sid: str, move msgs: Vec<app.types.Msg>) 
     app.agent.Agent.move_jobs_to(mut ui.a, mut next)
     next.jobs.forget()
     next.check = ui.a.check.clone()
+    next.budget = ui.a.cfg.budget
     ui.a.stop_all()
     next.told = std.mem.take(mut ui.a.told)
     ui.a.undo.log.close()
@@ -1367,6 +1420,7 @@ priv fn app_replace_agent(mut ui: App, sid: str, move msgs: Vec<app.types.Msg>) 
     ui.bang_notes = ""
     for p in ui.a.pics { if ui.comp.text.contains(p.label) { next.pics.push(p.clone()) } }
     ui.a = next
+    ui.taken.clear()
     ui.live = app.markdown.Live.new()
     ui.stream_block = false
     ui.cur_reply = ""
@@ -1431,7 +1485,7 @@ priv fn app_replay_prompt(mut ui: App, message: str) {
         return
     }
     if text.starts_with(app.compact.SUMMARY_NOTE) || app.session.is_note(text) {
-        app_notice_block(mut ui, if text.starts_with("B") { text } else { "Context compacted" }, false)
+        app_notice_block(mut ui, if text.starts_with(app.compact.SUMMARY_NOTE) { "Context compacted" } else { text }, false)
         return
     }
     let own = app.session.own_from(text)
@@ -1520,6 +1574,7 @@ priv fn app_show_approval(mut ui: App) needs { app.sys.C, std.sys.Fs, std.sys.En
 priv fn app_set_model(mut ui: App, id: str, now: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     ui.a.cfg.model = id.clone()
     app_sync_context(mut ui)
+    app_need_prices(mut ui)
     if app.config.save("model", id) {
         let shown = app.models.short_name(id)
         app_flash_note(mut ui, "Model set to $shown", now)
@@ -1619,6 +1674,11 @@ priv fn app_menu_accept(mut ui: App, now: u64) needs { app.sys.C, std.sys.Fs, st
             if app_parse_mode_name(value) is .Some(m) { app_set_mode(mut ui, m) }
         }
         MENU_SANDBOX => { app_set_sandbox(mut ui, value) }
+        MENU_COST => {
+            if value.is_empty() { return }
+            ui.a.budget = if value == "off" { 0 } else { ui.a.spent.saturating_add(ui.a.cfg.budget) }
+            app_go_on(mut ui, now)
+        }
         MENU_THEME => {
             if app.theme.find(value) is .Some(i) {
                 ui.theme = i
@@ -1737,6 +1797,7 @@ priv fn app_send_prompt(mut ui: App, typed: str, now: u64) needs { app.sys.C, st
         let rows = app.activity.prompt_card(text, cols)
         app_commit_block(mut ui, rows)
         ui.stuck = false
+        ui.taken.clear()
         if ui.draws { app_commit_picture(mut ui, text) }
         ui.a.submit("$notes$text")
         ui.turn_started_ms = now
@@ -1755,17 +1816,78 @@ priv fn app_cmd_copy(mut ui: App, now: u64) needs { app.sys.C } {
         app_flash_note(mut ui, "Nothing to copy", now)
         return
     }
+    let done: [u8; 16] = [0; 16]
+    if app.sys.C.run("sh\0-c\0$COPY\0", "", target, mut done, 1000) > 0 {
+        app_flash_note(mut ui, "Copied the latest reply", now)
+        return
+    }
     let seq = std.bytes.Bytes.with_capacity(target.len() + target.len() / 2u64 + 16u64)
     seq.push_str("\x1b]52;c;")
     app.images.push_base64(mut seq, target)
     seq.push_byte(0x07)
     let _ = app.sys.C.stdout_write(seq.view_of())
-    app_flash_note(mut ui, "Copied the latest reply", now)
+    app_flash_note(mut ui, "Sent the latest reply to the clipboard of the terminal, if it lets programs do that", now)
+}
+
+/// Esc esc: takes back the last prompt with all that came after it, in the conversation and in the files. The prompt returns to the box.
+@inline(never)
+priv fn app_take_turn(mut ui: App) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let from = ui.a.last_turn()
+    if from == 0 { return }
+    let id = ui.a.msgs[from].at
+    ui.a.stop_tasks_since(id)
+    let count: u64 = 0
+    for t in ui.a.undo.log.turns() { if t.id >= id { count += 1 } }
+    let files = false
+    let told = ""
+    if count > 0 {
+        match ui.a.undo.log.undo(count, ui.cwd, app.sys.C.unix_ms()) {
+            .Ok(rows) => {
+                files = true
+                // The rows for the files come after the line that names the turns.
+                told = rows[rows.find("\n") ?? rows.len()..].clone()
+            }
+            .Err(why) => { told = "\n$why" }
+        }
+    }
+    let msgs = ui.a.take_back(from)
+    let text = msgs[0].text.clone()
+    let own = app.session.own_from(text)
+    ui.taken.push(Taken { msgs: msgs, files: files })
+    ui.bang_notes = "${text[0..own]}${ui.bang_notes}"
+    ui.comp.put_before(text[own..].clone())
+    ui.last_results.clear()
+    ui.stuck = false
+    let lines = told.split("\n")
+    let more = lines.len().saturating_sub(UNDO_ROWS)
+    lines.truncate(UNDO_ROWS)
+    if more > 0 { lines.push("… ${app.search.counted(more, "more file", "more files")}") }
+    app_notice_block(mut ui, "Took back your last message${std.text.join(lines, "\n")}\n/redo brings it back", false)
+}
+
+/// The other way. False when there is no such message, or another prompt has followed.
+@inline(never)
+priv fn app_bring_turn(mut ui: App) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let t = ui.taken.pop() ?? return false
+    let text = t.msgs[0].text.clone()
+    let own = app.session.own_from(text)
+    if ui.comp.text.trim_view() == text[own..].clone().trim_view() { ui.comp.set("") }
+    if ui.bang_notes.starts_with(text[0..own]) { ui.bang_notes = ui.bang_notes[own..].clone() }
+    let rows = ""
+    if t.files {
+        rows = match ui.a.undo.log.redo(ui.cwd, app.sys.C.unix_ms()) {
+            .Ok(all) => all[all.find("\n") ?? all.len()..].clone(),
+            .Err(why) => "\n$why",
+        }
+    }
+    ui.a.bring_back(t.msgs)
+    app_notice_block(mut ui, "Your message is part of the conversation again$rows", false)
+    true
 }
 
 @inline(never)
 priv fn app_cmd_status(mut ui: App) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
-    let text = "session ${ui.a.session}\nmodel ${ui.a.cfg.model}\neffort ${if ui.a.cfg.effort.is_empty() { "default" } else { ui.a.cfg.effort }}\nmode ${app.config.mode_name(ui.a.cfg.mode)}\nsandbox ${app.sandbox.describe(ui.a.cfg, ui.cwd)}\nfolder ${ui.cwd}\nmessages ${ui.a.msgs.len()}\ncontext ${app_context_pct(ui)}% of ${if ui.a.context > 0 { app.models.tokens_text(ui.a.context) } else { "an unknown size, taken for 128K" }} tokens\ncost ${app.activity.cost_text(ui.a.spent)}"
+    let text = "session ${ui.a.session}\nmodel ${ui.a.cfg.model}\neffort ${if ui.a.cfg.effort.is_empty() { "default" } else { ui.a.cfg.effort }}\nmode ${app.config.mode_name(ui.a.cfg.mode)}\nsandbox ${app.sandbox.describe(ui.a.cfg, ui.cwd)}\nfolder ${ui.cwd}${if ui.a.servers().is_empty() { "" } else { "\nlanguage servers ${ui.a.servers()}" }}\nmessages ${ui.a.msgs.len()}\ncontext ${app_context_pct(ui)}% of ${if ui.a.context > 0 { app.models.tokens_text(ui.a.context) } else { "an unknown size, taken for 128K" }} tokens\ncost ${app.activity.cost_text(ui.a.spent)}"
     let rows = app.activity.notice(text, false, ui.scr.cols)
     app_commit_block(mut ui, rows)
     ui.paint_dirty = true
@@ -1889,10 +2011,15 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 app_notice_block(mut ui, "Unknown mode: $rest. Use auto, ask or full access.", true)
             }
         }
+        .Cost => app_cmd_cost(mut ui, rest, now),
+        .Context => app_commit_block(mut ui, app.context.rows(ui.a, ui.scr.cols)),
+        .Rules => app_cmd_rules(mut ui, rest),
+        .Review => app_cmd_review(mut ui, rest, now),
+        .Loop => app_cmd_loop(mut ui, rest, now),
         .Undo => {
             if rest == "list" { app_open_undo_menu(mut ui) } else { app_cmd_undo(mut ui, rest, false) }
         }
-        .Redo => { app_cmd_undo(mut ui, rest, true) }
+        .Redo => { if app_busy(ui) || !app_bring_turn(mut ui) { app_cmd_undo(mut ui, rest, true) } }
         .Copy => { app_cmd_copy(mut ui, now) }
         .Compact => {
             if ui.a.phase != .Idle {
@@ -1900,6 +2027,7 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             } else if ui.a.msgs.len() == 0 {
                 app_notice_block(mut ui, "Nothing to compact", false)
             } else {
+                ui.a.focus = rest.clone()
                 ui.a.compact()
                 ui.summing = true
                 ui.spinner_word = "Working"
@@ -2102,7 +2230,136 @@ priv fn app_handle_ask_key(mut ui: App, k: app.keys.Key) {
 priv fn app_answer(mut ui: App, option: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let no = option + 1 >= ui.panel.options.len()
     app_set_approval_none(mut ui)
-    ui.a.answer(if no { 2 } else { option })
+    // Between them stands the rule for every session.
+    if !no && option == 2 { app_set_rule(mut ui, .Allow, app.policy.suggest(ui.approval_call)) }
+    ui.a.answer(if no { 2 } else if option == 2 { 0 } else { option })
+}
+
+/// Adds a standing rule, or with `Nothing` takes one away.
+@inline(never)
+priv fn app_set_rule(mut ui: App, say: app.policy.Say, text: str) needs { std.sys.Fs, std.sys.Env } {
+    // Another window may have added some.
+    let rules = app.policy.changed(app.config.load().rules, say, text)
+    if !app.config.save_rules(rules) { app_notice_block(mut ui, "Could not save the rule", true) }
+    ui.a.set_rules(rules)
+    let what = match say { .Allow => "Allowed in every session: ", .Ask => "Always asked about: ", .Deny => "Forbidden: ", .Nothing => "No longer a rule: " }
+    app_notice_block(mut ui, "$what$text", false)
+}
+
+@inline(never)
+priv fn app_cmd_review(mut ui: App, rest: str, now: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let repair = rest == "fix" || rest.starts_with("fix ")
+    if rest == "fix" && ui.found {
+        app_repair(mut ui, now)
+        return
+    }
+    if ui.review is .Some(_) {
+        app_notice_block(mut ui, "A review is still running. Esc stops it.", true)
+        return
+    }
+    if !app_ready(mut ui) { return }
+    ui.repair = repair
+    ui.found = false
+    ui.review = .Some(app.review.start(ui.a.cfg, ui.cwd, if repair { rest[3..].trim() } else { rest.clone() }, ui.a.rate))
+}
+
+/// Has the model repair what the review found.
+priv fn app_repair(mut ui: App, now: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    ui.found = false
+    app_send_prompt(mut ui, "Fix what the review found, the important findings first. Look at each one before you change anything, and say so when one is wrong after all.", now)
+}
+
+/// The review goes on beside the conversation, and the model hears of its result with the next prompt.
+@inline(never)
+priv fn app_step_review(mut ui: App, now: u64, stop: bool) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let .Some(r) = std.mem.take(mut ui.review) else { return }
+    if stop || ui.a.is_spent() { r.stop() }
+    let stage = r.stage
+    let over = r.poll()
+    ui.a.charge(r.take_used())
+    if !over {
+        if r.stage != stage { ui.paint_dirty = true }
+        ui.review = .Some(r)
+        return
+    }
+    ui.paint_dirty = true
+    if !r.problem.is_empty() {
+        app_notice_block(mut ui, r.problem, true)
+        return
+    }
+    let text = r.report()
+    app_commit_block(mut ui, app.markdown.render(app.ask.safe(text), ui.scr.cols))
+    app_note_command(mut ui, "/review\n$text")
+    if r.findings.is_empty() { return }
+    ui.found = true
+    if ui.repair && !app_busy(ui) { app_repair(mut ui, now) } else { app_flash_note(mut ui, "/review fix repairs them; or say which ones", now) }
+}
+
+@inline(never)
+priv fn app_cmd_loop(mut ui: App, rest: str, now: u64) needs { app.sys.C } {
+    if rest == "stop" || rest.starts_with("stop ") {
+        let n = ui.loops.stop(std.text.parse_u64(rest[4..].trim()) ?? 0)
+        app_notice_block(mut ui, if n == 0 { "No such loop" } else { "Stopped ${app.search.counted(n, "loop", "loops")}" }, n == 0)
+        return
+    }
+    if rest.is_empty() && !ui.loops.list.is_empty() {
+        let items: Vec<app.menu.Item> = [app.menu.Item { name: l.title(), about: "", tail: "next in ${app.activity.time_text(l.at.saturating_sub(now))}", value: "${l.id}" } for l in ui.loops.list]
+        app_show_menu(mut ui, "loops", move items, "↑↓ navigate    ctrl+x stop    esc close", 6, MENU_LOOPS)
+        return
+    }
+    let .Some(l) = app.loops.parse(rest) else {
+        app_notice_block(mut ui, "Say how often and what: /loop 30m look at the build and fix what broke. With a command in backquotes the model hears of it only when that prints something new: /loop 5m `gh run list -L 3` tell me what failed", false)
+        ui.comp.set("/loop ")
+        return
+    }
+    let title = l.title()
+    let id = ui.loops.add(l, now)
+    app_notice_block(mut ui, "Loop $id: $title\nIt goes on while this window is open; /loop stop ends it.", false)
+}
+
+/// Sends the prompt of a loop that is due.
+@inline(never)
+priv fn app_step_loops(mut ui: App, now: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    // After a turn that failed the next one would fail too.
+    let free = !app_busy(ui) && !ui.stuck && !ui.login && ui.menu_kind == MENU_NONE && ui.diff_h < 0 && ui.under is .None
+    let .Some(l) = ui.loops.poll(now, free, ui.cwd) else { return }
+    if !l.command.is_empty() {
+        let r = app.types.ToolResult { ok: true, output: l.output, act: .Run, label: "" }
+        app.shell.shorten(mut r, l.command, ui.a.session, "loop")
+        app_commit_block(mut ui, app.activity.prompt_card("!${l.command}", ui.scr.cols))
+        app_commit_block(mut ui, app_bang_rows(r.output, ui.scr.cols))
+        app_note_command(mut ui, "$$ ${l.command}\n${r.output}")
+    }
+    app_send_prompt(mut ui, l.prompt, now)
+}
+
+@inline(never)
+priv fn app_cmd_rules(mut ui: App, rest: str) needs { std.sys.Fs, std.sys.Env } {
+    let space = rest.find(" ") ?? rest.len()
+    let word = rest[..space].clone()
+    let text = rest[space..].trim()
+    let say: app.policy.Say = if word == "deny" { .Deny } else if word == "ask" { .Ask } else if word == "allow" { .Allow } else { .Nothing }
+    if say != .Nothing && !text.is_empty() {
+        app_set_rule(mut ui, say, text)
+        return
+    }
+    if !rest.is_empty() {
+        app_notice_block(mut ui, "Say what: /rules deny git push, /rules ask Edit(migrations/), /rules allow npm test", true)
+        return
+    }
+    app_open_rules_menu(mut ui)
+}
+
+priv fn app_open_rules_menu(mut ui: App) needs { std.sys.Fs, std.sys.Env } {
+    let items: Vec<app.menu.Item> = []
+    for r in app.policy.load(ui.a.cfg, ui.cwd, []) {
+        items.push(app.menu.Item { name: r.text.clone(), about: match r.say { .Deny => "forbidden", .Ask => "asks first", _ => "allowed" }, tail: if r.shared { "from .claude/settings.json" } else { "" }, value: if r.shared { "" } else { r.text.clone() } })
+    }
+    if items.is_empty() {
+        app_notice_block(mut ui, "No rules yet. /rules deny git push forbids it in every mode, /rules ask Edit(migrations/) asks each time, /rules allow npm test never asks. A file or a folder works too: /rules deny .env", false)
+        return
+    }
+    app_show_menu(mut ui, "rules", move items, "↑↓ navigate    ctrl+x remove    esc close", 8, MENU_RULES)
 }
 
 priv fn app_handle_approval_key(mut ui: App, k: app.keys.Key) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
@@ -2155,6 +2412,19 @@ priv fn app_handle_menu_key(mut ui: App, k: app.keys.Key, now: u64) needs { app.
         let id = if app_picked(ui) is .Some(item) { std.text.parse_u64(item.value) ?? 0 } else { 0 }
         app_close_menu(mut ui)
         if ui.a.jobs_stop(id) { app_open_monitor_menu(mut ui) } else { app_notice_block(mut ui, "Could not stop job", true) }
+        return
+    }
+    if ui.menu_kind == MENU_LOOPS && k is .Ctrl(c) && c == 'x' {
+        let id = if app_picked(ui) is .Some(item) { item.value.clone() } else { "" }
+        app_close_menu(mut ui)
+        if !id.is_empty() { app_cmd_loop(mut ui, "stop $id", now) }
+        return
+    }
+    if ui.menu_kind == MENU_RULES && k is .Ctrl(c) && c == 'x' {
+        let rule = if app_picked(ui) is .Some(item) { item.value.clone() } else { "" }
+        if rule.is_empty() { return }
+        app_close_menu(mut ui)
+        app_set_rule(mut ui, .Nothing, rule)
         return
     }
     if app_sessions_key(mut ui, k) { return }
@@ -2258,10 +2528,21 @@ priv fn app_handle_composer_key(mut ui: App, k: app.keys.Key, now: u64) needs { 
         .Esc => {
             if app_busy(ui) || ui.diff_h >= 0 {
                 app_cancel_turn(mut ui)
+            } else if ui.review is .Some(_) {
+                app_step_review(mut ui, now, true)
+            } else if now < ui.back_until {
+                ui.back_until = 0
+                app_clear_note(mut ui)
+                app_take_turn(mut ui)
+            } else if ui.comp.text.is_empty() && ui.a.last_turn() > 0 && now >= ui.turn_started_ms + TYPING_MS {
+                // Right after a turn has ended, an esc was still meant to stop it.
+                ui.back_until = now + BACK_ARM_MS
+                app_flash_note(mut ui, "esc again takes back your last message and what it changed", now)
+                ui.paint_dirty = true
             }
             return
         }
-        _ => {}
+        _ => { ui.back_until = 0 }
     }
     if ui.comp.key(k) == .Submit {
         if std.text.trim_view(ui.comp.text).is_empty() { return }
@@ -2385,6 +2666,15 @@ priv fn app_handle_key(mut ui: App, k: app.keys.Key, now: u64) needs { app.sys.C
                 ui.paint_dirty = true
                 return
             }
+            // In a text it swaps two letters.
+            if c == 't' && ui.comp.text.is_empty() {
+                let on = !ui.a.cfg.thoughts
+                ui.a.cfg.thoughts = on
+                let _ = app.config.save("thoughts", if on { "on" } else { "" })
+                app_flash_note(mut ui, if on { "Thoughts are shown while the model thinks" } else { "Thoughts are hidden" }, now)
+                ui.paint_dirty = true
+                return
+            }
             if c == 'g' {
                 app_edit_outside(mut ui)
                 return
@@ -2404,7 +2694,7 @@ priv fn app_handle_key(mut ui: App, k: app.keys.Key, now: u64) needs { app.sys.C
         .Up => app_load_history(mut ui),
         _ => {}
     }
-    if ui.menu_kind == MENU_MODELS && now < ui.fresh_until && !typed.is_empty() { app_close_menu(mut ui) }
+    if (ui.menu_kind == MENU_MODELS || ui.menu_kind == MENU_COST) && now < ui.fresh_until && !typed.is_empty() { app_close_menu(mut ui) }
     if ui.menu_kind != MENU_NONE {
         app_handle_menu_key(mut ui, k, now)
         return
@@ -2494,9 +2784,27 @@ priv fn app_edit_outside(mut ui: App) needs { app.sys.C, std.sys.Fs, std.sys.Env
     app_take_terminal(mut ui)
 }
 
+priv fn app_thought_rows(text: str, cols: u64, mut rows: Vec<str>) {
+    rows.push("")
+    rows.append_move(app.activity.thoughts(text, cols))
+}
+
 priv fn app_fill_detail(mut ui: App) {
     let results = if !ui.job_log.is_empty() { ui.job_log } else if ui.turn_results.is_empty() { ui.last_results } else { ui.turn_results }
-    ui.detail_rows = if ui.has_approval { app.permit.Panel.rows(ui.panel, ui.scr.cols) } else { app.activity.turn_details(results, ui.scr.cols) }
+    let cols = ui.scr.cols
+    // Who reads the end goes on doing so.
+    let ends = ui.detail_top + ui.scr.rows.saturating_sub(2) >= ui.detail_rows.len()
+    let rows: Vec<str> = if ui.has_approval { app.permit.Panel.rows(ui.panel, cols) } else { [] }
+    if !ui.has_approval {
+        let thoughts = if ui.job_log.is_empty() { ui.a.thoughts() } else { [] }
+        for r in results {
+            for t in thoughts { if t.0 == r.id { app_thought_rows(t.1, cols, mut rows) } }
+            rows.append_move(app.activity.turn_details([r.clone()], cols))
+        }
+        for t in thoughts { if !results.any({ r => r.id == t.0 }) { app_thought_rows(t.1, cols, mut rows) } }
+    }
+    ui.detail_rows = rows
+    if ends && !ui.has_approval { ui.detail_top = std.u64.MAX }
 }
 
 /// Shows `detail_rows` on the other screen of the terminal, or goes back. Some terminals have only one,
@@ -2504,6 +2812,7 @@ priv fn app_fill_detail(mut ui: App) {
 priv fn app_toggle_detail(mut ui: App) {
     let cols = ui.scr.cols
     let rows = ui.scr.rows
+    ui.viewer = .None
     if std.mem.take(mut ui.under) is .Some(main) {
         ui.scr = main
         ui.job_log.clear()
@@ -2518,6 +2827,19 @@ priv fn app_toggle_detail(mut ui: App) {
 }
 
 priv fn app_detail_key(mut ui: App, k: app.keys.Key) {
+    if std.mem.take(mut ui.viewer) is .Some(v) {
+        ui.paint_dirty = true
+        match v.key(k) {
+            .Stay => { ui.viewer = .Some(v) }
+            .Close => app_toggle_detail(mut ui),
+            .Mention => {
+                let path = v.path()
+                app_toggle_detail(mut ui)
+                let _ = ui.comp.key(.Text("${if ui.comp.text.is_empty() || ui.comp.text.ends_with(" ") { "" } else { " " }}@$path "))
+            }
+        }
+        return
+    }
     let page = if ui.scr.rows > 3 { ui.scr.rows - 3 } else { 1 }
     let max_top = if ui.detail_rows.len() > page { ui.detail_rows.len() - page } else { 0 }
     if k is .Esc { app_toggle_detail(mut ui) }
@@ -2541,11 +2863,16 @@ priv fn app_status_right(ui: App) -> str {
     if ui.a.spent > 0 {
         if !out.is_empty() { out.push(" · ") }
         out.push(app.activity.cost_text(ui.a.spent))
+        if ui.a.budget > 0 { out.push(" of ${app.activity.cost_text(ui.a.budget)}") }
     }
     let jobs = ui.a.jobs_count()
     if jobs > 0 {
         if !out.is_empty() { out.push(" · ") }
         if jobs == 1 { out.push("1 job") } else { out.push("${jobs} jobs") }
+    }
+    if !ui.loops.list.is_empty() {
+        if !out.is_empty() { out.push(" · ") }
+        out.push(app.search.counted(ui.loops.list.len(), "loop", "loops"))
     }
     if !ui.branch.is_empty() {
         if !out.is_empty() { out.push(" · ") }
@@ -2644,6 +2971,11 @@ priv fn app_fix_result(ui: App, move r0: app.types.ToolResult) -> app.types.Tool
         }
     }
     r
+}
+
+priv fn app_live_calls(ui: App) -> view Vec<app.types.ToolCall> {
+    if ui.a.calling() || ui.a.phase == .Approval { return app_model_calls(ui) }
+    ui.step_calls
 }
 
 priv fn app_model_calls(ui: App) -> view Vec<app.types.ToolCall> {
@@ -2809,15 +3141,16 @@ priv fn app_turn_end(mut ui: App, now: u64) needs { app.sys.C, std.sys.Fs, std.s
         let msg = std.mem.take(mut ui.fail_text)
         ui.stuck = !summing && ui.queued.is_empty() && ui.a.phase == .Idle
         let key = ui.stuck && msg.contains(app.stream.BAD_KEY)
+        let spent = ui.stuck && ui.a.is_spent()
         let name = ui.a.route.name.clone()
-        if key { msg.push("\nAnother key goes on with this turn: /login $name") }
+        if spent {} else if key { msg.push("\nAnother key goes on with this turn: /login $name") }
         else if ui.stuck { msg.push("\n/model goes on with this turn, on the same or another model.") }
         let rows = app.activity.notice(msg, true, cols)
         app_commit_block(mut ui, rows)
         // The prompt that waited is back in the composer, where /model would go.
         // Nothing takes the place of a question that is open, or of a /login that is being written.
         if !ui.login && !app.login.is_line(ui.comp.text) {
-            if key {
+            if spent { app_open_cost_menu(mut ui, now) } else if key {
                 app_ask_key(mut ui, app.login.Account { name: name })
                 ui.quiet_until = std.u64.saturating_add(now, QUIET_MS)
             } else if ui.stuck && waiting {
@@ -2846,6 +3179,7 @@ priv fn app_turn_end(mut ui: App, now: u64) needs { app.sys.C, std.sys.Fs, std.s
     }
     ui.draft_due = std.u64.saturating_add(now, DRAFT_MS)
     ui.last_results = std.mem.take(mut ui.turn_results)
+    if ui.under is .Some(_) && ui.job_log.is_empty() { app_fill_detail(mut ui) }
     ui.cancel_requested = false
     ui.spinner_word = "Working"
     ui.turn_started_ms = now
@@ -2905,17 +3239,13 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         return 2
     }
     let mut_cfg = cfg
-    if !args.model.is_empty() { mut_cfg.model = args.model.clone() }
-    if !args.effort.is_empty() { mut_cfg.effort = args.effort.clone() }
-    match args.mode {
-        .Some(m) => { mut_cfg.mode = m }
-        .None => {}
-    }
+    app.cli.choose(mut mut_cfg, args)
     let start_ms = app.sys.C.now_ms()
     let start_unix = app.sys.C.unix_ms()
     let sid = if !args.resume.is_empty() { args.resume.clone() } else { app.session.new_id(start_unix) }
     let agent = app.agent.Agent.new(mut_cfg, cwd.clone(), sid.clone())
     app_own(mut agent)
+    agent.budget = agent.cfg.budget
     let size = app_term_size()
     let scr = app.screen.Screen { cols: size.0, rows: size.1 }
     let ui = App { a: agent, cwd: cwd.clone(), scr: scr }
@@ -3066,7 +3396,13 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 ui.paint_dirty = true
             }
         }
+        if !ui.a.news.is_empty() {
+            app_commit_block(mut ui, app_job_note_rows(std.mem.take(mut ui.a.news), ui.scr.cols))
+            ui.paint_dirty = true
+        }
         if ui.a.wake() { app_turn_starts(mut ui, now2) }
+        if !ui.loops.list.is_empty() { app_step_loops(mut ui, now2) }
+        if ui.review is .Some(_) { app_step_review(mut ui, now2, false) }
         let events: Vec<app.agent.Event> = []
         ui.a.poll(mut events)
         if ui.a.looking { ui.paint_dirty = true }
@@ -3087,6 +3423,8 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         app.sys.C.proc_kill(ui.clip_h)
         app.sys.C.proc_close(ui.clip_h)
     }
+    let _ = ui.loops.stop(0)
+    if std.mem.take(mut ui.review) is .Some(r) { r.stop() }
     let working = app_busy(ui)
     if working { ui.a.cancel() }
     ui.a.stop_all()
@@ -3116,5 +3454,7 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     ui.out.push_str("${app.detached.farewell(session_id)}${app.ask.safe(ui.a.told)}\n".trim_start().replace("\n", "\r\n"))
     ui.out.push_str(app.notify.FOCUS_OFF)
     app_flush_out(mut ui, true)
+    // Nothing has to be dropped any more.
+    app.sys.C.term_exit("", ui.exit_code.to_i32())
     ui.exit_code
 }

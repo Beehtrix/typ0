@@ -1,0 +1,310 @@
+/// What language servers say about files that the agent has changed. They start with the first change of a file that one of them knows, behind
+/// the same fence as commands, and nobody waits for them while the model still works.
+namespace app.lsp
+
+/// Endings, the name of the language, and the programs that can serve it, the best first.
+priv const SERVERS: [str; 9] = [
+    "ts tsx mts cts js jsx mjs cjs|typescript|typescript-language-server --stdio|vtsls --stdio",
+    "py pyi|python|basedpyright-langserver --stdio|pyright-langserver --stdio|pylsp",
+    "rs|rust|rust-analyzer",
+    "go|go|gopls",
+    "c h cc cpp cxx hh hpp m mm|cpp|clangd --log=error",
+    "zig|zig|zls",
+    "swift|swift|sourcekit-lsp",
+    "rb|ruby|ruby-lsp",
+    "blood|blood|blood lsp",
+]
+/// A server that nobody has needed for so long ends: some hold gigabytes.
+priv const IDLE_MS: u64 = 600_000
+/// How long the end of a turn waits for a server that runs, and for one that has just started.
+priv const PATIENCE_MS: u64 = 3_000
+priv const START_MS: u64 = 10_000
+priv const FRAME_MAX: u64 = 32 << 20
+priv const FILE_MAX: u64 = 2 << 20
+priv const SHOWN: u64 = 10
+
+priv struct File {
+    path: str
+    version: u64 = 0
+    /// Of the text that the server has.
+    sum: u64 = 0
+    /// The server has spoken about this text.
+    known: bool = false
+    errors: str = ""
+    /// What the model has heard of them.
+    told: str = ""
+}
+
+priv struct Server {
+    kind: u64
+    handle: i32
+    name: str
+    ready: bool = false
+    since: u64
+    /// When it got something to think about last.
+    asked: u64
+    input: std.bytes.Bytes = std.bytes.Bytes.new()
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    files: Vec<File> = []
+}
+
+pub struct Hub {
+    root: str = ""
+    servers: Vec<Server> = []
+    /// Kinds for which there is no server, or whose server has died.
+    without: Vec<u64> = []
+}
+
+/// Whether some server may know the file.
+pub fn serves(path: str) -> bool { kind_of(path) < SERVERS.len() }
+
+priv fn kind_of(path: str) -> u64 {
+    let ending = path[(path.rfind(".") ?? return SERVERS.len()) + 1..].clone()
+    for i in 0..SERVERS.len() { if SERVERS[i][..SERVERS[i].find("|") ?? 0].clone().split(" ").contains(ending) { return i } }
+    SERVERS.len()
+}
+
+/// The agent has changed this file, whose path is a real one.
+pub fn Hub.changed(mut h: Hub, path: str, cfg: app.config.Config, cwd: str) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let kind = kind_of(path)
+    if kind == SERVERS.len() || h.without.contains(kind) { return }
+    if h.root.is_empty() {
+        let root = app.prompt.context_dirs(cwd)[0].clone()
+        h.root = std.sys.Fs.resolve(root) ?? root
+    }
+    if !path.starts_with("${h.root}/") { return }
+    if !h.servers.any({ s => s.kind == kind }) && !h.start(kind, cfg, cwd) {
+        h.without.push(kind)
+        return
+    }
+    for i in 0..h.servers.len() {
+        if h.servers[i].kind != kind || h.servers[i].files.any({ f => f.path == path }) { continue }
+        h.servers[i].files.push(File { path: path.clone() })
+    }
+}
+
+priv fn Hub.start(mut h: Hub, kind: u64, cfg: app.config.Config, cwd: str) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let fence = app.sandbox.fence(cfg, .Work, cwd)
+    // Some servers run what the project says. Without the sandbox that is only for those who let commands do it too.
+    if if fence.is_empty() { cfg.mode != .Full } else { app.sys.C.fence_ready(fence) == 0 } { return false }
+    let parts = SERVERS[kind].split("|")
+    for i in 2..parts.len() {
+        let words = parts[i].split(" ")
+        let file = "${h.root}/node_modules/.bin/${words[0]}"
+        if fence.is_empty() || !(std.sys.Fs.exists(file) ?? false) { file = app.sandbox.program(words[0], cwd) }
+        if file.is_empty() { continue }
+        let argv = file.clone()
+        for k in 1..words.len() { argv.push("\0${words[k]}") }
+        let handle = app.sys.C.mcp_spawn_in("$argv\0", "", h.root, fence)
+        if handle < 0 { return false }
+        app.sys.C.mcp_watch(1)
+        let now = app.sys.C.now_ms()
+        let s = Server { kind: kind, handle: handle, name: words[0].clone(), since: now, asked: now }
+        let root = uri(h.root)
+        s.send("\"id\":1,\"method\":\"initialize\",\"params\":{\"processId\":null,\"rootUri\":$root,\"workspaceFolders\":[{\"uri\":$root,\"name\":\"project\"}],\"capabilities\":{\"textDocument\":{\"synchronization\":{\"didSave\":true},\"publishDiagnostics\":{}},\"workspace\":{\"configuration\":true,\"workspaceFolders\":true}}}")
+        h.servers.push(s)
+        return true
+    }
+    false
+}
+
+priv fn Server.send(mut s: Server, fields: str) { s.out.push_str("Content-Length: ${fields.len() + 18}\r\n\r\n{\"jsonrpc\":\"2.0\",$fields}") }
+
+/// Tells the servers what stands in the files now, also when a command has changed them.
+pub fn Hub.refresh(mut h: Hub) needs { app.sys.C, std.sys.Fs } {
+    let now = app.sys.C.now_ms()
+    for s in mut h.servers {
+        if !s.ready { continue }
+        let said: Vec<str> = []
+        for f in mut s.files {
+            let .Ok(file) = app.checkpoint.load(f.path, FILE_MAX) else { continue }
+            let sum = std.hash.wyhash(file.data, 0) | 1
+            if sum == f.sum || (file.stamp == 0 && f.sum == 0) { continue }
+            let text = app.json.quoted(std.text.from_utf8_lossy(file.data))
+            let id = uri(f.path)
+            f.version += 1
+            said.push(if f.sum == 0 { "\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":$id,\"languageId\":\"${language(f.path, s.kind)}\",\"version\":${f.version},\"text\":$text}}" }
+                else { "\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":$id,\"version\":${f.version}},\"contentChanges\":[{\"text\":$text}]}" })
+            // Some look only at what is saved.
+            said.push("\"method\":\"textDocument/didSave\",\"params\":{\"textDocument\":{\"uri\":$id}}")
+            f.sum = sum
+            f.known = false
+            s.asked = now
+        }
+        for one in said { s.send(one) }
+        s.flush()
+    }
+}
+
+priv fn language(path: str, kind: u64) -> str {
+    if path.ends_with(".tsx") { return "typescriptreact" }
+    if path.ends_with(".jsx") { return "javascriptreact" }
+    if path.ends_with("js") { return "javascript" }
+    if path.ends_with(".c") || path.ends_with(".h") { return "c" }
+    SERVERS[kind].split("|")[1].clone()
+}
+
+priv fn Server.flush(mut s: Server) needs { app.sys.C } {
+    while s.out.len() > 0 {
+        let n = app.sys.C.mcp_write(s.handle, s.out.view_of())
+        if n <= 0 { return }
+        s.out.consume(n.to_u64())
+    }
+}
+
+/// Reads what the servers say.
+pub fn Hub.poll(mut h: Hub) needs { app.sys.C, std.sys.Fs } {
+    let now = app.sys.C.now_ms()
+    let i: u64 = 0
+    let fresh = false
+    while i < h.servers.len() {
+        let ready = h.servers[i].ready
+        if h.servers[i].listen() && now < h.servers[i].asked + IDLE_MS {
+            if h.servers[i].ready != ready { fresh = true }
+            i += 1
+            continue
+        }
+        let s = h.servers.remove(i) ?? return
+        app.sys.C.mcp_close(s.handle)
+        app.sys.C.mcp_watch(-1)
+        // One that has died would die again.
+        if now < s.asked + IDLE_MS { h.without.push(s.kind) }
+    }
+    if fresh { h.refresh() }
+}
+
+/// False when it has gone.
+priv fn Server.listen(mut s: Server) -> bool needs { app.sys.C, std.sys.Fs } {
+    s.flush()
+    let buf: [u8; 8192] = [0; 8192]
+    for _ in 0..64 {
+        let n = app.sys.C.mcp_read(s.handle, mut buf)
+        if n < 0 { return false }
+        if n == 0 { break }
+        s.input.push_bytes(buf[0..n.to_u64()])
+    }
+    loop {
+        let all = s.input.view_of()
+        let head = std.bytes.find(all, 0, std.num.min(all.len(), 4096), b"\r\n\r\n")
+        if head >= std.num.min(all.len(), 4096) { return all.len() < 4096 }
+        let size: u64 = 0
+        for line in std.text.from_utf8_lossy(all[..head]).split("\r\n") {
+            if std.text.ascii_lower_str(line).starts_with("content-length:") { size = std.text.parse_u64(line[15..].trim()) ?? 0 }
+        }
+        if size == 0 || size > FRAME_MAX { return false }
+        if all.len() < head + 4 + size { return true }
+        let text = std.text.from_utf8_lossy(all[head + 4..head + 4 + size])
+        s.input.consume(head + 4 + size)
+        s.hear(text)
+    }
+}
+
+priv fn Server.hear(mut s: Server, text: str) needs { app.sys.C, std.sys.Fs } {
+    let method = app.json.text_at(text, "method") ?? ""
+    let id = app.json.raw_at(text, "id")
+    if method.is_empty() {
+        if id == "1" && !s.ready {
+            s.ready = true
+            s.send("\"method\":\"initialized\",\"params\":{}")
+            s.flush()
+        }
+        return
+    }
+    let params = app.json.raw_at(text, "params")
+    if !id.is_empty() {
+        // It asks for settings, of which there are none, or to agree with something.
+        let items = app.json.raw_at(params, "items")
+        s.send("\"id\":$id,\"result\":${if method == "workspace/configuration" { "[${std.text.join(["null" for _ in app.json.items(items)], ",")}]" } else { "null" }}")
+        s.flush()
+        return
+    }
+    if method != "textDocument/publishDiagnostics" { return }
+    let path = app.acp.place(app.json.text_at(params, "uri") ?? "", "\0")
+    let version = app.json.num_at(params, "version") ?? 0
+    for f in mut s.files {
+        if f.path != path || f.sum == 0 || (version > 0 && version < f.version) { continue }
+        f.known = true
+        f.errors = errors_of(app.json.raw_at(params, "diagnostics"))
+    }
+}
+
+/// "12:5 Cannot find name 'x'" for each error, the first ones.
+priv fn errors_of(list: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for one in app.json.items(list) {
+        if (app.json.num_at(one, "severity") ?? 1) != 1 { continue }
+        n += 1
+        if n > SHOWN { continue }
+        let from = app.json.raw_at(app.json.raw_at(one, "range"), "start")
+        let message = app.text.clean(app.json.text_at(one, "message") ?? "", " ")
+        out.push("${(app.json.num_at(from, "line") ?? 0).saturating_add(1)}:${(app.json.num_at(from, "character") ?? 0).saturating_add(1)} ${message[..message.floor_char_boundary(400)]}\n")
+    }
+    if n > SHOWN { out.push("and ${n - SHOWN} more\n") }
+    out
+}
+
+/// Whether an answer about a file is still to come, and worth waiting for.
+pub fn Hub.waits(h: Hub) -> bool needs { app.sys.C } {
+    let now = app.sys.C.now_ms()
+    for s in h.servers {
+        if s.files.is_empty() || !s.files.any({ f => !f.known }) { continue }
+        if now < (if s.ready { s.asked + PATIENCE_MS } else { s.since + START_MS }) { return true }
+    }
+    false
+}
+
+/// Errors that the model has not heard of, "" for none.
+pub fn Hub.news(mut h: Hub) -> str {
+    let out = ""
+    for s in mut h.servers {
+        for f in mut s.files {
+            if !f.known { continue }
+            // An error that has only moved to another line is no news.
+            let told = "\n"
+            for line in f.errors.split("\n") {
+                if line.is_empty() { continue }
+                let what = line[(line.find(" ") ?? 0) + 1..].clone()
+                if !f.told.contains("\n$what\n") { out.push("${f.path[h.root.len() + 1..]}:$line\n") }
+                told.push("$what\n")
+            }
+            f.told = told
+        }
+    }
+    out.trim_end()
+}
+
+/// Until something has to be done, -1 without a server.
+pub fn Hub.timeout_ms(h: Hub, now: u64) -> i32 {
+    let best: i64 = -1
+    for s in h.servers {
+        let left = if s.out.len() > 0 { 20 } else { (s.asked + IDLE_MS).saturating_sub(now).to_i64() }
+        if best < 0 || left < best { best = left }
+    }
+    best.to_i32()
+}
+
+pub fn Hub.names(h: Hub) -> str { std.text.join([s.name.clone() for s in h.servers], ", ") }
+
+pub fn Hub.stop(mut h: Hub) needs { app.sys.C } {
+    for s in h.servers {
+        app.sys.C.mcp_close(s.handle)
+        app.sys.C.mcp_watch(-1)
+    }
+    h.servers.clear()
+}
+
+/// The path as the JSON text of a file address.
+priv fn uri(path: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(path.len() + 16)
+    out.push_str("\"file://")
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if std.text.is_ascii_alnum(c) || c == '/' || c == '-' || c == '_' || c == '.' || c == '~' { out.push_byte(c) } else {
+            out.push_byte('%')
+            out.push_hex(c.to_u64(), 2, .Upper)
+        }
+    }
+    out.push_byte('"')
+    out.into_str_lossy()
+}

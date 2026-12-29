@@ -33,8 +33,8 @@ pub fn parse(args: str) -> Result<Vec<Edit>, str> {
         return .Err("edits is a string with broken JSON in it, perhaps a quote that is not escaped. Send edits as a list, not as a string")
     }
     if list.starts_with("{") { list = "[$list]" }
-    for item in app.json.array_items(list, 0, list.len()) ?? [] {
-        let .Some(e) = one(app.repair.meant(list[item.0..item.1].clone())) else { return .Err("edits[${out.len()}] needs the strings old_text and new_text") }
+    for item in app.json.items(list) {
+        let .Some(e) = one(app.repair.meant(item.clone())) else { return .Err("edits[${out.len()}] needs the strings old_text and new_text") }
         out.push(e)
     }
     if out.is_empty() { return .Err("edit needs old_text and new_text, or edits: a list of {old_text, new_text}") }

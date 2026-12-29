@@ -197,7 +197,7 @@ priv fn unit_match(p: [u8], pi: u64, nx: u64, c: u8) -> bool {
 }
 
 /// "*" stays in its folder, "**" does not, and "**/" stands for any number of folders, also none.
-priv fn glob_match(p: [u8], t: [u8]) -> bool {
+pub fn glob_match(p: [u8], t: [u8]) -> bool {
     let pi: u64 = 0
     let ti: u64 = 0
     // Where the last "*" and the last "**" end in the pattern, and up to where they reach in the text.
@@ -1096,9 +1096,10 @@ pub fn grep(args: str, cwd: str) -> app.types.ToolResult needs { std.sys.Fs, std
     if st.kind is .Dir {
         // Who names such a file, in the path or in the glob, has been asked about it.
         let asked = app.permit.path_secret(filt)
+        let leave = app.json.text_at(args, "leave") ?? ""
         for rel in move index(root, 0) {
             if !filt.is_empty() && !globs.fit(rel, shown_path(root, rel, cwd)) { continue }
-            if !asked && app.permit.path_secret(rel) { secret += 1 } else { files.push(rel) }
+            if (!asked && app.permit.path_secret(rel)) || (!leave.is_empty() && leave.split("\n").any({ p => app.policy.covers(p, "$root/$rel", cwd) })) { secret += 1 } else { files.push(rel) }
         }
     } else if st.kind is .File {
         // The folder of a file that was named is not searched, so a glob has nothing to choose.

@@ -33,7 +33,7 @@ const targets = [
   ["Linux ARM64", "linux-arm64", "Linux", "ARM64", "glibc", "Released", "Native CI", "tools/build.sh", "README.md#build-from-source", standard, [294838]],
   ["Alpine ARM64", "musl-aarch64", "Linux", "ARM64", "musl", "Preview", "Docker", "tools/musl.sh aarch64", "tools/README.md#alpine-linux", alpine, [293575, 179540]],
   ["Alpine x86-64", "musl-x86_64", "Linux", "x86-64", "musl", "Preview", "Cross-build", "tools/musl.sh x86_64", "tools/README.md#alpine-linux", alpine, [297099]],
-  ["WebAssembly", "web-jspi", "Web", "Portable", "JSPI", "Demo", "Browser · Node", "site/embed/build.sh build/embed", "site/embed", "Use Bun and wasm-ld. The host provides virtual files, shell and transport. The browser module ships separately from the 300 KB native executable.", [1577074]],
+  ["WebAssembly", "web-jspi", "Web", "Portable", "JSPI", "Demo", "Browser · Node", "site/embed/build.sh build/embed", "site/embed", "Use Bun and wasm-ld. The host provides virtual files, shell and transport. The browser module ships separately from the native executable of at most 350 KB.", [1577074]],
 ].map(([name, id, os, cpu, runtime, status, evidence, build, guide, note, sizes]) =>
   ({ name, id, os, cpu, runtime, status, evidence, build, guide, note, sizes }))
 const profiles = groups.map((_, n) => ({ ...targets[3], n, status: n ? "Source" : targets[3].status, name: titles[n] }))

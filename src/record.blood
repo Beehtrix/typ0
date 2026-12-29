@@ -36,3 +36,14 @@ pub fn raw(mut out: std.bytes.Bytes, name: str, value: str) {
 }
 
 pub fn flag(mut out: std.bytes.Bytes, name: str, value: bool) { raw(mut out, name, if value { "true" } else { "false" }) }
+
+/// "usage": what an agent has used.
+@inline(never)
+pub fn usage(mut out: std.bytes.Bytes, u: app.types.Usage) {
+    raw(mut out, "usage", "{")
+    number(mut out, "input", u.input)
+    number(mut out, "output", u.output)
+    number(mut out, "cached", u.cached)
+    number(mut out, "cost", u.cost)
+    out.push_byte('}')
+}

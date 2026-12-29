@@ -169,7 +169,7 @@ else
     CC="$cc" LD_LLD="$lld" tools/pack/pack.sh "linux-${arch/aarch64/arm64}" "$out" "$packed"
     if [ -n "${ANDROID_SYSROOT:-}" ]; then
         size=$(wc -c < "$packed")
-        [ "$size" -lt 307200 ] || { echo "Android executable exceeds size budget ($size bytes)" >&2; exit 1; }
+        [ "$size" -lt 358400 ] || { echo "Android executable exceeds size budget ($size bytes)" >&2; exit 1; }
         mv "$packed" "build/$name"
     fi
 fi

@@ -31,6 +31,13 @@ priv const SEARCH_MODEL: str = "deepseek/deepseek-v4.1-flash"
 priv const FAILED: str = "Request failed: "
 pub const UNSAVED: str = "This conversation is not saved: ~/.typ0 cannot be written"
 
+/// How the messages begin that this program sends as the user.
+pub const SEES: str = "A language server sees errors in files that you changed:"
+pub const NOT_DONE: str = "A hook of the user says that you are not done yet:"
+pub const CHECK_FAILED: str = "The check failed."
+/// How often the word of a language server sends the model back at the end of a turn.
+const MAX_ROUNDS: u64 = 2
+
 /// The id of the call that runs the user's check.
 pub const CHECK: str = "check"
 /// How often a turn goes on after a check that failed.
@@ -51,6 +58,9 @@ const MAX_THINKING: u64 = 3
 /// The same call may fail so often until the model hears about it, and so often until the turn ends.
 const SAME_FAILURES: u64 = 3
 const LAST_FAILURE: u64 = 10
+/// So many summaries more, each only a few steps after the one before, and the turn ends: the window is too small for the task.
+const CROWDED: u64 = 2
+const CROWDED_STEPS: u64 = 3
 /// Steps in a row that brought nothing new: after so many the model hears about it, and after so many the turn ends.
 const STALE_NOTE: u64 = 5
 const STALE_END: u64 = 30
@@ -76,6 +86,7 @@ const READ_BATCHES: u64 = 64
 const FETCH_TEXT_MAX: u64 = 512 * 1024
 const FETCH_RAW_MAX: u64 = 1024 * 1024
 const FETCH_TIMEOUT_MS: u64 = 20_000
+const MAX_HOPS: u64 = 5
 const DEFAULT_BASH_TIMEOUT_MS: u64 = 120_000
 /// How long servers remember a conversation at least: Anthropic, then the others.
 const CACHE_MS: [u64; 2] = [300_000, 3_600_000]
@@ -85,6 +96,8 @@ const SMALL_WINDOW: u64 = 128_000
 const MAX_PARALLEL: u64 = 8
 const PRINTED_BYTES: u64 = 600
 const POLL_SOON_MS: u64 = 50
+/// Bytes of thoughts that fill the few rows that are shown of them, also in a wide window.
+const THOUGHTS: u64 = 4096
 /// How long a command holds back a prompt of the user.
 const MOVE_MS: u64 = 10_000
 /// How long a look at a job waits when there is nothing new.
@@ -112,6 +125,10 @@ priv struct CallItem {
     pub declined: bool = false
     /// The command that an edit named in `then`: its result joins the result of the edit.
     pub follows: bool = false
+    /// The hooks before it and after it have run, and whether one wants the user to be asked.
+    hooked: bool = false
+    after: bool = false
+    asks: bool = false
     pub result: Option<app.types.ToolResult> = .None
 }
 
@@ -135,6 +152,17 @@ priv struct ProcJob {
     eof: bool = false
 }
 
+/// A hook of the user that runs. The call has the number `slot`; at the end of a turn there is none.
+priv struct HookRun {
+    handle: i32
+    at: u64
+    slot: u64
+    event: str
+    deadline_ms: u64
+    eof: bool = false
+    output: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
 priv struct FetchJob {
     pub slot: u64 = 0
     pub net: app.net.Call = app.net.none()
@@ -143,6 +171,9 @@ priv struct FetchJob {
     pub body: std.bytes.Bytes = std.bytes.Bytes.new()
     search: bool = false
     args: str = ""
+    /// Where redirects have led, and how many they were.
+    at: str = ""
+    hops: u64 = 0
 }
 
 /// A call that failed with this output, and in how many steps it did.
@@ -184,15 +215,38 @@ pub struct Agent {
     pub single: bool = false
     /// Every write and edit asks first, also those that the mode allows: others may work on the same file.
     pub gate_writes: bool = false
+    /// Works for another agent: the hooks at the end of a turn are not about it.
+    pub helper: bool = false
+    /// Instructions that it finds in folders do not count: they can be part of what it judges.
+    pub impartial: bool = false
+    /// A rule or a hook wants the question that is open, not the mode.
+    pub ruled: bool = false
     /// Requests per turn, and millionths of a dollar per turn (0 is no limit).
     pub max_steps: u64 = 200
     pub max_cost: u64 = 0
+    /// Millionths of a dollar that the whole conversation may cost, 0 for no limit.
+    pub budget: u64 = 0
     pub limit: Limit = .None
     /// Without tools it is one request and one answer.
     pub tools: bool = true
     /// A command of the user that has to succeed before a turn ends, and how often it has failed.
     pub check: str = ""
     checks: u64 = 0
+    /// Something in this turn may have changed files.
+    changed: bool = false
+    hooks: Vec<app.hooks.Hook> = []
+    /// None or one.
+    hook: Vec<HookRun> = []
+    /// How often a hook has sent the model back to work at the end of this turn.
+    stops: u64 = 0
+    /// Language servers look at what this agent changes: not for one of many, since each server costs more than all of the agents.
+    pub watched: bool = false
+    /// None or one.
+    lsp: Vec<app.lsp.Hub> = []
+    /// Files that changed in this step, for them; whether the end of the turn waits for their word, and how often that sent the model back.
+    touched: Vec<str> = []
+    pub settling: bool = false
+    rounds: u64 = 0
     /// It has heard that a command still runs.
     reminded: bool = false
     /// False keeps the conversation out of ~/.typ0.
@@ -203,6 +257,7 @@ pub struct Agent {
     /// What the server at `route` has refused: fields that not every server knows, thoughts left out.
     bare: bool = false
     echo: bool = false
+    unbind: bool = false
     /// The token of an account was refused: 1 until the next request, which brings a new one, then 2.
     refused: u8 = 0
     /// The tools of the last request, for replies that print their calls; "" for the gateway.
@@ -221,13 +276,20 @@ pub struct Agent {
     stream_sealed: std.bytes.Bytes = std.bytes.Bytes.new()
     /// How much of `stream_reason` is sealed.
     sealed_to: u64 = 0
-    /// Who sealed the reasoning in `msgs`.
-    sealer: str = ""
+    /// Who seals the reasoning now, as `Msg.sealer`.
+    sealer: u64 = 0
     /// Why the reply ended, or "" while it has not.
     stream_finish: str = ""
     stream_fail: str = ""
     priv priced: bool = false
     priv unpriced: bool = false
+    /// What the model costs, for a server that does not say it. None or one.
+    rate: Vec<app.types.Model> = []
+    priv estimated: bool = false
+    /// Used before `rate` was known.
+    owed: app.types.Usage = app.types.Usage {}
+    /// The running request has said what it used.
+    priv billed: bool = false
     priv received: u64 = 0
     priv draining: bool = false
     text_end_sent: bool = false
@@ -270,6 +332,8 @@ pub struct Agent {
     pub unsaved: bool = false
     /// Keys of `app.permit.grant`.
     session_allowed: Vec<str> = []
+    /// Standing rules, read again for each turn.
+    policy: Vec<app.policy.Rule> = []
     priv approval_open: bool = false
     box: app.sandbox.Box = app.sandbox.Box {}
     /// What the user must hear about commands, once.
@@ -306,6 +370,11 @@ pub struct Agent {
     unedited: Vec<str> = []
     last_input: u64 = 0
     squeezes: u64 = 0
+    /// What the user wants to keep above all in the next summary.
+    focus: str = ""
+    /// The step of the last summary, and how many came right after one another.
+    compacted: u64 = 0
+    crowded: u64 = 0
     /// The file with the conversation as it was before the summary.
     log: str = ""
     last_req_ms: u64 = 0
@@ -320,8 +389,14 @@ pub struct Agent {
     job_notes: Vec<str> = []
     pool: u64 = 0
     task_pos: i64 = -1
-    task_used: app.types.Usage = app.types.Usage {}
+    /// Agents work in the background.
+    tasks_open: bool = false
+    /// What the user hears about them, a line each.
+    pub news: Vec<str> = []
 }
+
+/// The numbers of agents among those of jobs.
+const AGENT_IDS: u64 = 1 << 40
 
 pub fn Agent.new(move cfg: app.config.Config, cwd: str, session: str) -> Agent {
     let undo = app.files.Undo { log: app.checkpoint.Log { session: session.clone() } }
@@ -351,9 +426,104 @@ pub fn Agent.submit(mut a: Agent, prompt: str) needs { app.sys.C, std.sys.Fs, st
     agent_prepare_turn(mut a)
     a.undo.log.begin(prompt, app.sys.C.unix_ms())
     agent_flush_job_notes(mut a)
-    a.msgs.push(app.types.Msg { role: .User, text: prompt.clone(), media: app.images.named(prompt, a.pics) })
+    a.msgs.push(app.types.Msg { role: .User, text: prompt.clone(), media: app.images.named(prompt, a.pics), at: a.undo.log.turn })
     agent_save_new(mut a)
+    if a.is_spent() {
+        a.limit = .Cost
+        a.phase = .Waiting
+        a.pending_fail = agent_spent_text(a)
+        return
+    }
     agent_begin_job(mut a, .Chat, .Idle)
+}
+
+/// Where the turn of the last prompt begins, 0 when nothing can be taken back.
+pub fn Agent.last_turn(a: Agent) -> u64 {
+    let i = a.msgs.len()
+    while i > 0 {
+        i -= 1
+        if a.msgs[i].role == .User && a.msgs[i].at > 0 { return i }
+    }
+    0
+}
+
+/// About how many tokens have come in of the reply that is on its way. The server counts them only at its end.
+pub fn Agent.coming(a: Agent) -> u64 {
+    if a.phase != .Streaming || !a.stream_finish.is_empty() { return 0 }
+    let n = a.stream_text.len() + a.stream_reason.len()
+    for c in a.calls { n += c.args.len() }
+    n / 4
+}
+
+/// The end of what the model thinks right now. Its start moves in steps, so that the rows do not wrap anew with each word.
+pub fn Agent.thinking(a: Agent) -> str {
+    if a.phase != .Streaming { return "" }
+    let all = a.stream_reason.view_of()
+    std.text.from_utf8_lossy(all[(all.len() / THOUGHTS).saturating_sub(1) * THOUGHTS..])
+}
+
+/// What the model has thought since the last prompt, each time with the id of the call that came next, "" for none.
+pub fn Agent.thoughts(a: Agent) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let from = a.last_turn()
+    if from > 0 {
+        for m in a.msgs[from..] { if !m.reasoning.is_empty() { out.push((if m.calls.is_empty() { "" } else { m.calls[0].id.clone() }, m.reasoning.clone())) } }
+    }
+    if a.phase == .Streaming && a.stream_reason.len() > 0 { out.push(("", std.text.from_utf8_lossy(a.stream_reason.view_of()))) }
+    out
+}
+
+/// Takes the messages from `from` on out of the conversation, also of the saved one.
+pub fn Agent.take_back(mut a: Agent, from: u64) -> Vec<app.types.Msg> needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let taken: Vec<app.types.Msg> = []
+    while a.msgs.len() > from { taken.push(a.msgs.pop() ?? break) }
+    taken.reverse()
+    if !a.session.is_empty() && a.save { a.unsaved = !app.session.replace(a.session, a.cwd, a.msgs) }
+    agent_note(a)
+    a.saved = a.msgs.len()
+    a.last_input = 0
+    a.results.clear()
+    taken
+}
+
+/// Stops the agents in the background that this turn or a later one has started.
+pub fn Agent.stop_tasks_since(mut a: Agent, turn: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if a.pool != 0 { let _ = std.hot.with_box_mut<app.subagent.Pool, bool>(a.pool) { p => { p.stop_since(turn); true } } }
+}
+
+/// Puts them back at the end.
+pub fn Agent.bring_back(mut a: Agent, move taken: Vec<app.types.Msg>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    a.msgs.append_move(taken)
+    agent_save_new(mut a)
+}
+
+/// The conversation has cost what it may.
+pub fn Agent.is_spent(a: Agent) -> bool { a.budget > 0 && a.spent >= a.budget }
+
+priv fn agent_spent_text(a: Agent) -> str { "This conversation has cost ${app.activity.cost_text(a.spent)}, and its limit is ${app.activity.cost_text(a.budget)}" }
+
+/// From now on requests cost what `m` says, also those that came before.
+pub fn Agent.set_rate(mut a: Agent, m: Option<app.types.Model>) {
+    a.rate.clear()
+    let .Some(rate) = m else { return }
+    let owed = std.mem.replace(mut a.owed, app.types.Usage {})
+    a.rate.push(rate.clone())
+    if owed.input == 0 && owed.output == 0 { return }
+    a.estimated = true
+    let cost = app.models.price(rate, owed)
+    a.used.cost = a.used.cost.saturating_add(cost)
+    a.spent = a.spent.saturating_add(cost)
+}
+
+/// Counts what others have used for this conversation.
+pub fn Agent.charge(mut a: Agent, u: app.types.Usage) { a.spent = std.u64.saturating_add(a.spent, u.cost) }
+
+/// Whether some of the cost is not known.
+pub fn Agent.cost_open(a: Agent) -> bool { a.unpriced || a.owed.input > 0 || a.owed.output > 0 }
+
+/// Where the cost comes from: "reported", "estimated" from a list of prices, "partial" or "unknown".
+pub fn Agent.cost_status(a: Agent) -> str {
+    if !a.priced && !a.estimated { "unknown" } else if a.cost_open() { "partial" } else if a.estimated { "estimated" } else { "reported" }
 }
 
 /// Goes on with a turn that failed, with whatever model is set now.
@@ -399,6 +569,7 @@ pub fn Agent.poll(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.
         agent_fail_turn(mut a, mut out, msg)
         return
     }
+    if !a.lsp.is_empty() { a.lsp[0].poll() }
     if !a.proc_jobs.is_empty() { agent_poll_procs(mut a, mut out) }
     if !a.fetch_jobs.is_empty() { agent_poll_fetches(mut a, mut out) }
     agent_poll_mcp(mut a, mut out)
@@ -416,6 +587,12 @@ pub fn Agent.poll(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.
         .Editor => {}
         .Compacting => agent_poll_net(mut a, mut out),
     }
+}
+
+/// A new rule of the user counts at once.
+pub fn Agent.set_rules(mut a: Agent, rules: str) needs { std.sys.Fs, std.sys.Env } {
+    a.cfg.rules = rules.clone()
+    a.policy = app.policy.load(a.cfg, a.cwd, a.policy)
 }
 
 /// 0 yes, 1 yes and no more questions about what `app.permit.grant` says, 2 no.
@@ -474,6 +651,7 @@ pub fn Agent.cancel(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
         return
     }
     let phase = a.phase
+    a.settling = false
     a.jobs.forget()
     agent_close_net(mut a)
     agent_kill_jobs(mut a)
@@ -490,10 +668,10 @@ pub fn Agent.cancel(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     a.mcp_pos = -1
     a.mcp_approval = false
     if a.task_pos >= 0 && a.pool != 0 {
-        let _ = std.hot.with_box_mut<app.subagent.Pool, bool>(a.pool) { p => { app.subagent.Pool.cancel(mut p); true } }
+        let _ = std.hot.with_box_mut<app.subagent.Pool, bool>(a.pool) { p => { p.interrupt(); true } }
+        agent_sync_task_usage(mut a)
     }
     a.task_pos = -1
-    a.task_used = app.types.Usage {}
     if phase == .Tools || phase == .Approval || phase == .Question || phase == .Editor {
         agent_interrupt_calls(mut a)
     } else if phase == .Streaming || phase == .Waiting {
@@ -543,9 +721,12 @@ pub fn Agent.poll_jobs(mut a: Agent) -> Vec<str> needs { app.sys.C, std.sys.Fs }
     notes
 }
 
+/// Something has ended since the last turn, and the model may hear of it.
+priv fn Agent.has_news(a: Agent) -> bool { a.jobs.news && a.phase == .Idle && !a.job_notes.is_empty() && !a.is_spent() }
+
 /// Goes on by itself when a command has ended that went on after its turn. False when there is none.
 pub fn Agent.wake(mut a: Agent) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
-    if !a.jobs.news || a.phase != .Idle || a.job_notes.is_empty() { return false }
+    if !a.has_news() { return false }
     agent_prepare_turn(mut a)
     a.undo.log.begin("After a background job", app.sys.C.unix_ms())
     agent_flush_job_notes(mut a)
@@ -564,14 +745,26 @@ pub fn Agent.jobs_items(a: Agent) -> Vec<app.menu.Item> needs { app.sys.C, std.s
     for job in app.detached.running(a.cwd, "") {
         items.push(app.menu.Item { name: "job ${job.id()} (${app.picker.clean(job.command)})", about: "goes on after the session", value: "${job.id()}" })
     }
+    if a.pool != 0 {
+        let all = std.hot.with_box_mut<app.subagent.Pool, Vec<(u64, str, str)>>(a.pool) { p => p.items() }
+        for t in all { items.push(app.menu.Item { name: app.picker.clean(t.1), about: app.picker.clean(t.2), value: "${AGENT_IDS + t.0}" }) }
+    }
     items
 }
 
 pub fn Agent.job_log(a: Agent, id: u64) -> app.types.ToolResult needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if id >= AGENT_IDS && a.pool != 0 {
+        let said = std.hot.with_box_mut<app.subagent.Pool, str>(a.pool) { p => p.said(id - AGENT_IDS) }
+        return app.types.ToolResult { ok: true, output: if said.is_empty() { "(it has said nothing yet)" } else { said }, act: .Other, label: "Agent ${id - AGENT_IDS}" }
+    }
     if app.detached.call("read", id, a.cwd) is .Some(r) { r } else { app.monitor.Jobs.log(a.jobs, id) }
 }
 
 pub fn Agent.jobs_stop(mut a: Agent, id: u64) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if id >= AGENT_IDS && a.pool != 0 {
+        let _ = std.hot.with_box_mut<app.subagent.Pool, bool>(a.pool) { p => { p.stop(id - AGENT_IDS); true } }
+        return true
+    }
     if app.detached.call("stop", id, a.cwd) is .Some(_) { return true }
     let r = app.monitor.Jobs.call(mut a.jobs, "{\"action\":\"stop\",\"id\":$id}")
     let at = r.output.find("\n[Sandbox: ") ?? r.output.len()
@@ -579,8 +772,12 @@ pub fn Agent.jobs_stop(mut a: Agent, id: u64) -> bool needs { app.sys.C, std.sys
     r.ok
 }
 
-/// Ends its jobs and its MCP servers.
-pub fn Agent.stop_all(mut a: Agent) needs { app.sys.C, std.sys.Fs } {
+/// Ends its jobs, its agents and its MCP servers.
+pub fn Agent.stop_all(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if a.pool != 0 { let _ = std.hot.with_box_mut<app.subagent.Pool, bool>(a.pool) { p => { app.subagent.Pool.cancel(mut p); true } } }
+    a.tasks_open = false
+    for h in mut a.lsp { h.stop() }
+    a.lsp.clear()
     a.told.push(app.monitor.Jobs.stop_all(mut a.jobs))
     if a.hub.len() > 0 { app.mcp.Hub.stop(mut a.hub[0]) }
 }
@@ -600,13 +797,13 @@ pub fn Agent.compact(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.Env } 
 
 /// Rows for the subagents running inside this agent.
 pub fn Agent.task_rows(a: Agent, cols: u64) -> Vec<str> needs { app.sys.C } {
-    if a.pool == 0 || a.task_pos < 0 { return [] }
+    if a.pool == 0 || (a.task_pos < 0 && !a.tasks_open) { return [] }
     std.hot.with_box_mut<app.subagent.Pool, Vec<str>>(a.pool) { p => app.subagent.Pool.rows(p, cols) }
 }
 
 /// How long `wait` may sleep: -1 when only an event can change anything.
 pub fn Agent.timeout_ms(a: Agent) -> i32 needs { app.sys.C } {
-    let idle = a.proc_jobs.len() == 0 && a.fetch_jobs.len() == 0 && a.mcp_pos < 0 && a.task_pos < 0 && a.wait_pos < 0
+    let idle = a.proc_jobs.len() == 0 && a.fetch_jobs.len() == 0 && a.hook.is_empty() && !a.settling && a.mcp_pos < 0 && a.task_pos < 0 && a.wait_pos < 0
     let asking = a.phase == .Waiting || a.phase == .Streaming || a.phase == .Compacting
     if a.draining || a.cancel_pending || a.pending_fail.len() > 0 || (a.phase == .Tools && idle) ||
         (asking && (!a.net.is_open() || a.net.has_failed()) && !a.has_retry && !a.prep.busy()) { return 0 }
@@ -616,11 +813,15 @@ pub fn Agent.timeout_ms(a: Agent) -> i32 needs { app.sys.C } {
     if a.has_retry { next = a.retry_deadline }
     for j in a.proc_jobs { next = std.num.min(next, if j.eof || j.timed_out { std.num.min(j.deadline_ms, now + POLL_SOON_MS) } else { j.deadline_ms }) }
     for f in a.fetch_jobs { next = std.num.min(next, if f.net.has_failed() { now } else { f.deadline_ms }) }
+    for h in a.hook { next = std.num.min(next, if h.eof { now + POLL_SOON_MS } else { h.deadline_ms }) }
     if a.wait_pos >= 0 { next = std.num.min(next, now + 500) }
+    if a.settling { next = std.num.min(next, now + 100) }
+    if a.hold_queue && a.has_news() { next = std.num.min(next, now + POLL_SOON_MS) }
     if a.jobs.count() > 0 || a.prep.busy() { next = std.num.min(next, now + POLL_SOON_MS) }
     let left: i64 = if next == std.u64.MAX { -1 } else { std.num.min(std.u64.saturating_sub(next, now), 2_000_000_000).to_i64() }
+    if !a.lsp.is_empty() { left = agent_sooner(left, a.lsp[0].timeout_ms(now)) }
     if a.mcp_pos >= 0 && a.hub.len() > 0 { left = agent_sooner(left, app.mcp.Hub.timeout_ms(a.hub[0], now)) }
-    if a.task_pos >= 0 && a.pool != 0 {
+    if (a.task_pos >= 0 || a.tasks_open) && a.pool != 0 {
         left = agent_sooner(left, std.hot.with_box_mut<app.subagent.Pool, i32>(a.pool) { p => app.subagent.Pool.timeout_ms(p) })
     }
     left.to_i32()
@@ -646,8 +847,21 @@ priv fn agent_prepare_turn(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.
         a.rules = app.rules.start(a.cwd)
         // What is here before the first prompt came from the file.
         a.saved = a.msgs.len()
+        // The date and the files in the system prompt are others by now.
+        a.unbind = a.saved > 1
         if a.saved > 1 { a.undo.recall(a.msgs, app.session.saved_at(a.session), a.cwd) }
     } else { a.rules.refresh() }
+    // Another window or the user may have changed them. A file that is broken right now must not end what it forbade.
+    let now = app.config.load()
+    if !now.broken {
+        a.cfg.rules = now.rules
+        a.cfg.hooks = now.hooks
+    }
+    a.policy = app.policy.load(a.cfg, a.cwd, a.policy)
+    a.hooks = app.hooks.load(a.cfg)
+    a.stops = 0
+    a.rounds = 0
+    a.settling = false
     a.step = 0
     a.limit = .None
     a.used = app.types.Usage {}
@@ -657,6 +871,9 @@ priv fn agent_prepare_turn(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.
     a.started_ms = app.sys.C.now_ms()
     a.fails.clear()
     a.checks = 0
+    a.changed = false
+    a.compacted = 0
+    a.crowded = 0
     a.reminded = false
     a.dropped = false
     a.seen_calls.clear()
@@ -690,9 +907,10 @@ priv fn agent_append_queued(mut a: Agent, mut out: Vec<Event>) {
 priv fn agent_close_net(mut a: Agent) needs { app.sys.C } {
     a.draining = false
     if a.received > 0 {
-        if !a.sd.priced { a.unpriced = true }
+        if !a.billed { a.unpriced = true }
         a.received = 0
     }
+    a.billed = false
     if a.net.is_open() { a.net.close() }
     if a.prep.busy() { a.prep.stop() }
 }
@@ -710,6 +928,11 @@ priv fn agent_mend(mut a: Agent, look: app.sandbox.Look) -> str needs { app.sys.
 
 /// What a command had printed is kept, for the model and for the transcript.
 priv fn agent_kill_jobs(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    for h in a.hook {
+        app.sys.C.proc_kill(h.handle)
+        app.sys.C.proc_close(h.handle)
+    }
+    a.hook.clear()
     if a.proc_jobs.len() > 0 {
         let jobs = std.mem.take(mut a.proc_jobs)
         for j in move jobs {
@@ -837,7 +1060,9 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
         let idle = if a.last_req_ms > 0 && now > a.last_req_ms { now - a.last_req_ms } else { 0 }
         let context = a.context
         let cold = idle > CACHE_MS[if a.cfg.model.starts_with("anthropic/") { 0 } else { 1 }]
-        a.last_input = std.u64.saturating_sub(a.last_input, app.prune.run(mut a.msgs, context, cold, app.prune.payback(a.cfg.model)))
+        let cut = app.prune.run(mut a.msgs, context, cold, app.prune.payback(a.cfg.model))
+        if cut > 0 { a.unbind = true }
+        a.last_input = std.u64.saturating_sub(a.last_input, cut)
         if app.images.any(a.msgs) {
             app.images.forget(mut a.msgs, a.last_req_ms == 0 || cold || a.sent_model != a.cfg.model)
             if a.prep.start(mut a.msgs, mut a.eyes, a.cfg) { return "" }
@@ -895,11 +1120,16 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
         grouped: a.route.name == app.chatgpt.NAME,
         session: lane.clone(),
         echo: a.echo,
+        unbind: a.unbind,
         // A summary is written from the text alone.
         eyes: if job == .Compact { app.images.Eyes { vision: false } } else { a.eyes.clone() },
     }
     let n = a.msgs.len()
-    if job == .Compact { a.msgs.push(app.types.Msg { role: .User, text: app.compact.request() }) }
+    if job == .Compact {
+        let ask = app.compact.request()
+        if !a.focus.is_empty() { ask.push("Above all keep, in full detail, what the user asks for: ${a.focus}\n") }
+        a.msgs.push(app.types.Msg { role: .User, text: ask })
+    }
     else if !a.nudge.is_empty() { a.msgs.push(app.types.Msg { role: .User, text: a.nudge.clone() }) }
     // Gone when it is sent: with a long conversation it is the largest thing in memory.
     let body = std.bytes.Bytes.new()
@@ -912,6 +1142,7 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
     let headers = "${app.request.headers(a.route.key)}${a.route.headers}"
     // Both send the next step to the server that has this conversation in its cache.
     if lane.len() > 0 && (!other || a.route.is_openrouter()) { headers.push("x-session-id: $lane\n") }
+    if a.route.messages && a.unbind && !a.bare { headers.push(app.anthropic.UNBIND) }
     let url = std.text.concat(a.route.base, if a.route.responses { "/responses" } else if a.route.messages { "/messages" } else { "/chat/completions" })
     a.net = a.route.open(url, headers, move body)
     return ""
@@ -943,8 +1174,11 @@ priv fn agent_start_queued_turn(mut a: Agent, mut out: Vec<Event>) needs { app.s
     agent_prepare_turn(mut a)
     a.undo.log.begin(a.queued[0], app.sys.C.unix_ms())
     agent_flush_job_notes(mut a)
+    let from = a.msgs.len()
     agent_append_queued(mut a, mut out)
+    a.msgs[from].at = a.undo.log.turn
     agent_save_new(mut a)
+    if agent_stop_at_limit(mut a, mut out) { return }
     agent_begin_job(mut a, .Chat, .Idle)
     if a.pending_fail.len() > 0 {
         let msg = a.pending_fail.clone()
@@ -1019,7 +1253,7 @@ priv fn agent_merge_assistant(mut a: Agent, calls: Vec<app.types.ToolCall>) -> b
     for c in calls {
         merged.push(c.clone())
     }
-    let msg = app.types.Msg { role: .Assistant, text: text, reasoning: reasoning, sealed: if prev.text.is_empty() { a.stream_sealed.to_str() ?? "" } else { "" }, calls: merged }
+    let msg = app.types.Msg { role: .Assistant, text: text, reasoning: reasoning, sealed: if prev.text.is_empty() { a.stream_sealed.to_str() ?? "" } else { "" }, sealer: a.sealer, calls: merged }
     try {
         std.Vec.set(mut a.msgs, n - 1u64, move msg)?
     } catch {
@@ -1036,6 +1270,7 @@ priv fn agent_push_assistant(mut a: Agent, calls: Vec<app.types.ToolCall>) {
         text: a.stream_text.to_str() ?? "",
         reasoning: a.stream_reason.to_str() ?? "",
         sealed: a.stream_sealed.to_str() ?? "",
+        sealer: a.sealer,
         calls: calls.clone(),
     })
 }
@@ -1251,16 +1486,32 @@ priv fn agent_question(mut a: Agent, raw: app.types.ToolCall) -> app.types.ToolC
     app.permit.with_place(call, place)
 }
 
+/// The standing rule that forbids the call, "" for none.
+priv fn agent_banned(mut a: Agent, raw: app.types.ToolCall) -> str needs { std.sys.Fs, std.sys.Env } {
+    if a.policy.is_empty() { return "" }
+    // Both the name that the model wrote and the file that it leads to.
+    for call in [raw.clone(), a.undo.gate(raw.clone(), a.cwd)] {
+        let (say, rule) = app.policy.judge(a.policy, call, a.cwd)
+        if say == .Deny { return rule }
+    }
+    ""
+}
+
 /// Whether the call runs without a question. What counts is the file that its path leads to.
 priv fn agent_allowed(mut a: Agent, raw: app.types.ToolCall) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let call = a.undo.gate(raw.clone(), a.cwd)
     // A tool that does not exist can do nothing, and the model must hear so.
     if call.name == "ask_user" || !app.tools.known(call.name) { return true }
+    let say: app.policy.Say = if a.policy.is_empty() { .Nothing } else { app.policy.judge(a.policy, call, a.cwd).0 }
+    if say == .Deny { return false }
     // Every mode asks: a page or a file could have talked the model into it.
     if call.name == "remember" { return false }
     if a.gate_writes && (call.name == "write" || call.name == "edit") { return false }
     let place = agent_place(mut a, call)
-    if !place.ask { return true }
+    if !place.ask && say != .Ask { return true }
+    // The rule is about the command, not about leaving the sandbox.
+    let leaves = place.kind == .Open && app.permit.runs_command(call) && app.permit.asks_outside(call.args)
+    if say == .Allow && !leaves { return true }
     a.session_allowed.len() > 0 && a.session_allowed.contains(agent_grant(call, a.cwd, place.kind == .Open && app.permit.runs_command(call)))
 }
 
@@ -1271,6 +1522,7 @@ priv fn agent_grant(call: app.types.ToolCall, cwd: str, outside: bool) -> str ne
 
 priv fn agent_may_run(mut a: Agent, pos: u64, call: app.types.ToolCall) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     if pos >= a.calls.len() { return false }
+    if a.calls[pos].asks && !a.calls[pos].approved { return false }
     if !a.calls[pos].approved { a.calls[pos].approved = agent_allowed(mut a, call) }
     a.calls[pos].approved
 }
@@ -1372,7 +1624,8 @@ needs { std.sys.Fs, std.sys.Env } {
     let hinted = n == "grep" || n == "glob" || n == "list" || n == "read" ||
         ((n == "bash" || n == "shell") && !r.ok)
     if hinted {
-        let hint = app.hints.after(call, r, a.cwd, a.seen_paths)
+        // It shows lines of files, and some of them may be forbidden.
+        let hint = if app.policy.unread(a.policy).is_empty() { app.hints.after(call, r, a.cwd, a.seen_paths) } else { "" }
         if hint.len() > 0 {
             let ob = std.bytes.Bytes.with_capacity(r.output.len() + hint.len() + 2)
             ob.push_str(r.output)
@@ -1386,8 +1639,11 @@ needs { std.sys.Fs, std.sys.Env } {
             if p.len() > 0 && !a.seen_paths.contains(p) { a.seen_paths.push(p) }
         }
     }
+    // Subagents name all their files in one result.
+    if a.watched && !r.path.is_empty() { for path in r.path.split(", ") { if app.lsp.serves(path) && !a.touched.contains(path) { a.touched.push(path.clone()) } } }
+    if (r.ok && !r.path.is_empty()) || (app.permit.runs_command(call) && !a.calls[pos].declined && !agent_call_parallel(call)) { a.changed = true }
     if n == "remember" { a.rules.remembered() }
-    if hinted || n == "write" || n == "edit" { a.rules.reach(app.json.text_at(call.args, "path") ?? "", a.cwd) }
+    if !a.impartial && (hinted || n == "write" || n == "edit") { a.rules.reach(app.json.text_at(call.args, "path") ?? "", a.cwd) }
     r.tool = call.name.clone()
     r.command = app.json.text_at(call.args, "command") ?? ""
     a.results.push(app.types.ToolResult {
@@ -1499,7 +1755,7 @@ priv fn agent_process_events(mut a: Agent, mut out: Vec<Event>) -> bool needs { 
                 a.stream_finish = if cut { "cut call" } else { reason.clone() }
             }
             .Used(u) => {
-                if a.sd.priced { a.priced = true }
+                let u = agent_priced(mut a, u)
                 if chat && u.input > 0 {
                     a.meter.missed = a.meter.missed.saturating_add(a.last_input.saturating_sub(u.cached))
                     a.last_input = u.input
@@ -1553,12 +1809,23 @@ priv fn agent_seal(mut a: Agent, signed: bool, fields: str) {
 
 /// No model can open what another one has sealed, and no server what another one has written down.
 priv fn agent_unseal(mut a: Agent) {
-    let by = "${a.route.base} ${a.route.model}"
-    if a.sealer == by { return }
-    if !a.sealer.is_empty() {
-        for i in 0..a.msgs.len() { a.msgs[i].sealed = "" }
+    a.sealer = std.hash.wyhash("${a.route.base} ${a.route.model}", 0)
+    for m in mut a.msgs { if m.sealer != a.sealer { m.sealed = "" } }
+}
+
+/// What a request used, with its cost when only the list of prices has it.
+priv fn agent_priced(mut a: Agent, u: app.types.Usage) -> app.types.Usage {
+    a.billed = true
+    if a.sd.priced {
+        a.priced = true
+        return u
     }
-    a.sealer = by
+    if a.rate.is_empty() {
+        a.owed = app.types.Usage { input: a.owed.input.saturating_add(u.input), output: a.owed.output.saturating_add(u.output), cached: a.owed.cached.saturating_add(u.cached) }
+        return u
+    }
+    a.estimated = true
+    app.types.Usage { cost: app.models.price(a.rate[0], u), ..u }
 }
 
 priv fn agent_add_usage(mut a: Agent, u: app.types.Usage) {
@@ -1590,8 +1857,8 @@ priv fn agent_complete_open_calls(mut a: Agent, mut out: Vec<Event>) needs { app
         let ready = a.calls[i].complete && !a.calls[i].done && !a.calls[i].begun && !a.calls[i].declined
         if ready {
             let call = agent_call_of(a.calls[i])
-            if agent_is_early(call.name) && !(call.name == "read" && a.undo.editor.reads) && agent_may_run(mut a, i, call) {
-                let r = app.tools.run(call, a.cwd, mut a.undo)
+            if agent_is_early(call.name) && !(call.name == "read" && a.undo.editor.reads) && !agent_has_hook(a, "PreToolUse", call) && agent_may_run(mut a, i, call) {
+                let r = agent_tool(mut a, call)
                 agent_record_result(mut a, i, mut r, mut out)
             }
         }
@@ -1831,16 +2098,15 @@ priv fn agent_handle_chat_eof(mut a: Agent, mut out: Vec<Event>) needs { app.sys
             if !agent_stop_at_limit(mut a, mut out) { agent_next_step(mut a) }
             return
         }
-        if !a.check.is_empty() && (a.single || a.results.any({ r => r.act is .Write | .Edit | .Run })) {
-            let args = std.bytes.Bytes.new()
-            args.push_str("{\"timeout_ms\":3600000,\"command\":")
-            app.json.quote(mut args, a.check)
-            args.push_byte('}')
-            a.calls.push(CallItem { id: CHECK, name: "bash", args: args.into_str_lossy(), complete: true, approved: true })
-            a.phase = .Tools
-            return
+        if a.changed && !a.lsp.is_empty() {
+            a.lsp[0].refresh()
+            if a.lsp[0].waits() {
+                a.settling = true
+                a.phase = .Tools
+                return
+            }
         }
-        agent_end_turn(mut a, mut out)
+        agent_before_end(mut a, mut out)
         return
     }
     let saved = std.mem.take(mut a.calls)
@@ -1852,12 +2118,46 @@ priv fn agent_handle_chat_eof(mut a: Agent, mut out: Vec<Event>) needs { app.sys
     agent_poll_tools(mut a, mut out)
 }
 
+/// Lets the language servers see what this step has changed, and answers what they say that the model has not heard.
+priv fn agent_ask_servers(mut a: Agent) -> str needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if !a.cfg.lsp || (a.touched.is_empty() && a.lsp.is_empty()) { return "" }
+    if a.lsp.is_empty() { a.lsp.push(app.lsp.Hub {}) }
+    for path in std.mem.take(mut a.touched) { a.lsp[0].changed(std.sys.Fs.resolve(path) ?? continue, a.cfg, a.cwd) }
+    a.lsp[0].refresh()
+    a.lsp[0].news()
+}
+
+/// Runs calls of the model, and not the check, a hook or a question to a language server.
+pub fn Agent.calling(a: Agent) -> bool { !a.calls.is_empty() && a.calls[0].id != CHECK }
+
+pub fn Agent.servers(a: Agent) -> str { if a.lsp.is_empty() { "" } else { a.lsp[0].names() } }
+
+/// The model has given its answer. What still stands in the way of the end: errors that a language server sees, the user's check, and hooks.
+priv fn agent_before_end(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let news = if a.lsp.is_empty() || a.rounds >= MAX_ROUNDS { "" } else { a.lsp[0].news() }
+    if !news.is_empty() {
+        a.rounds += 1
+        agent_go_on_with(mut a, mut out, "$SEES\n$news\nRepair what your change broke, and what it left undone. Leave errors alone that were there before. Then give your whole answer again.")
+        return
+    }
+    if !a.check.is_empty() && (a.single || a.changed) {
+        let args = std.bytes.Bytes.new()
+        args.push_str("{\"timeout_ms\":3600000,\"command\":")
+        app.json.quote(mut args, a.check)
+        args.push_byte('}')
+        a.calls.push(CallItem { id: CHECK, name: "bash", args: args.into_str_lossy(), complete: true, approved: true })
+        a.phase = .Tools
+        return
+    }
+    agent_stop_hooks(mut a, mut out, 0)
+}
+
 /// The turn is over, but for the check: it goes on when that has failed.
 priv fn agent_checked(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let r = std.mem.take(mut a.calls[0].result) ?? agent_failed(.Run, "", "")
     agent_reset_attempt(mut a)
     if r.ok {
-        agent_end_turn(mut a, mut out)
+        agent_stop_hooks(mut a, mut out, 0)
         return
     }
     a.checks += 1
@@ -1865,8 +2165,15 @@ priv fn agent_checked(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.
         agent_fail_turn(mut a, mut out, "The check still fails: ${a.check}")
         return
     }
-    a.msgs.push(app.types.Msg { role: .User, text: "The check failed. Find the cause and repair it; do not weaken the check.\n\n$$ ${a.check}\n${r.output}" })
+    agent_go_on_with(mut a, mut out, "$CHECK_FAILED Find the cause and repair it; do not weaken the check.\n\n$$ ${a.check}\n${r.output}")
+}
+
+/// The turn does not end yet: the model hears this.
+@inline(never)
+priv fn agent_go_on_with(mut a: Agent, mut out: Vec<Event>, move text: str) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    a.msgs.push(app.types.Msg { role: .User, text: text })
     agent_save_new(mut a)
+    out.push(.StepEnd)
     if !agent_stop_at_limit(mut a, mut out) { agent_next_step(mut a) }
 }
 
@@ -1936,7 +2243,10 @@ priv fn agent_handle_status_error(mut a: Agent, mut out: Vec<Event>, status: i32
     }
     // Claude's thoughts are bound to all that stood before them, and some of that may be shorter now.
     let bound = status == 400 && app.permit.b_ci_has(text, "thinking") && a.msgs.any { m => !m.sealed.is_empty() }
-    if bound { a.sealer = " " }
+    if bound {
+        // The server can leave out only those that do not fit any more.
+        if a.route.messages && !a.unbind && text.contains("bound to a different conversation") { a.unbind = true } else { for m in mut a.msgs { m.sealed = "" } }
+    }
     if bound || agent_adapt(mut a, status, text) {
         let job = a.job
         agent_reopen_job(mut a, mut out, job)
@@ -1971,6 +2281,8 @@ priv fn agent_handle_compact_eof(mut a: Agent, mut out: Vec<Event>) needs { app.
         let _ = app.session.append(a.session, a.cwd, a.msgs, app.session.RESTART)
     }
     a.last_input = 0
+    a.focus = ""
+    a.unbind = true
     a.seen_calls.clear()
     a.saved = a.msgs.len()
     agent_reset_attempt(mut a)
@@ -2009,7 +2321,120 @@ priv fn agent_has_serial_job(a: Agent) -> bool {
     return false
 }
 
+// ---- hooks of the user
+
+priv fn agent_has_hook(a: Agent, event: str, call: app.types.ToolCall) -> bool {
+    !a.hooks.is_empty() && app.hooks.next(a.hooks, event, app.policy.name_of(call), 0) < a.hooks.len()
+}
+
+/// Starts the next hook for the event from `from` on. False when there is none.
+@inline(never)
+priv fn agent_start_hook(mut a: Agent, event: str, slot: u64, from: u64) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if a.hooks.is_empty() { return false }
+    let has = slot < a.calls.len()
+    let call = if has { agent_call_of(a.calls[slot]) } else { app.types.ToolCall { id: "", name: "", args: "" } }
+    let at = app.hooks.next(a.hooks, event, if has { app.policy.name_of(call) } else { "" }, from)
+    if at == a.hooks.len() { return false }
+    let result: Option<app.types.ToolResult> = if has && event != "PreToolUse" { a.calls[slot].result.clone() } else { .None }
+    let session = if a.session.is_empty() { a.undo.log.session.clone() } else { a.session.clone() }
+    let line = app.hooks.line(a.hooks[at], app.hooks.input(event, call, result, session, a.cwd), session, a.cwd)
+    let h = app.sys.C.proc_spawn(line, a.cwd)
+    if h < 0 { return false }
+    a.hook.push(HookRun { handle: h, at: at, slot: slot, event: event.clone(), deadline_ms: std.u64.saturating_add(app.sys.C.now_ms(), a.hooks[at].timeout_ms) })
+    true
+}
+
+/// Runs the hooks for the end of a turn, one after the other, and then ends it.
+priv fn agent_stop_hooks(mut a: Agent, mut out: Vec<Event>, from: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if !a.helper && a.stops < MAX_CHECKS && agent_start_hook(mut a, "Stop", std.u64.MAX, from) { a.phase = .Tools } else { agent_end_turn(mut a, mut out) }
+}
+
+/// Takes what the running hook says once it has ended. False while it runs, or when the turn went on elsewhere.
+@inline(never)
+priv fn agent_poll_hook(mut a: Agent, mut out: Vec<Event>) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    agent_need_buf(mut a)
+    let handle = a.hook[0].handle
+    let ended = false
+    for _ in 0..READ_BATCHES {
+        let n = app.sys.C.proc_read(handle, mut a.buf)
+        ended = n < 0
+        if n <= 0 { break }
+        if a.hook[0].output.len() < FETCH_RAW_MAX { a.hook[0].output.push_bytes(a.buf[0..agent_clamp_len(n, READ_BUF)]) }
+    }
+    let code = app.sys.C.proc_exit(handle)
+    let late = app.sys.C.now_ms() >= a.hook[0].deadline_ms
+    if !late && (!ended || code == -1) {
+        a.hook[0].eof = ended || code != -1
+        return false
+    }
+    if late { app.sys.C.proc_kill(handle) }
+    app.sys.C.proc_close(handle)
+    // Without its time it may have printed half of an answer.
+    let v = app.hooks.verdict(if late { 1 } else { code }, std.text.from_utf8_lossy(a.hook[0].output.view_of()))
+    let at = a.hook[0].at
+    let slot = a.hook[0].slot
+    let event = std.mem.take(mut a.hook[0].event)
+    a.hook.clear()
+    if late || (code != 0 && code != 2) { a.told.push("\nA hook ${if late { "took too long" } else { "failed with code $code" }}: ${app.shell.one_line(a.hooks[at].command)}") }
+    if event == "Stop" {
+        if v.block.is_empty() {
+            agent_stop_hooks(mut a, mut out, at + 1)
+            return false
+        }
+        a.stops += 1
+        agent_go_on_with(mut a, mut out, "$NOT_DONE\n\n${v.block}")
+        return false
+    }
+    if slot >= a.calls.len() { return true }
+    if event == "PreToolUse" {
+        if !v.args.is_empty() { a.calls[slot].args = v.args.clone() }
+        let call = agent_call_of(a.calls[slot])
+        if !v.block.is_empty() {
+            a.refusal = "Blocked by a hook of the user: ${v.block}"
+            a.refusal_words = "blocked by a hook"
+            let r = agent_declined_result(mut a, call)
+            a.calls[slot].declined = true
+            agent_record_result(mut a, slot, mut r, mut out)
+            return true
+        }
+        if v.ask { a.calls[slot].asks = true }
+        // What another hook has allowed was not yet this call.
+        if !v.args.is_empty() { a.calls[slot].approved = false }
+        if v.allow && agent_banned(mut a, call).is_empty() && !app.permit.asks_outside(call.args) { a.calls[slot].approved = true }
+    } else {
+        let r = std.mem.take(mut a.calls[slot].result) ?? return true
+        for note in [v.block, v.note] { if !note.is_empty() { r.output.push("\n\nA hook of the user says: $note") } }
+        a.calls[slot].result = .Some(r)
+    }
+    if !agent_start_hook(mut a, event, slot, at + 1) {
+        if event == "PreToolUse" { a.calls[slot].hooked = true } else { a.calls[slot].after = true }
+    }
+    a.hook.is_empty()
+}
+
+priv fn agent_after_event(r: app.types.ToolResult) -> str { if r.ok { "PostToolUse" } else { "PostToolUseFailure" } }
+
+/// Starts the hooks after the first call that still has some. False when none is left.
+priv fn agent_hooks_after(mut a: Agent) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if a.hooks.is_empty() { return false }
+    for i in 0..a.calls.len() {
+        if a.calls[i].after || a.calls[i].declined || a.calls[i].id == CHECK { continue }
+        let event = if a.calls[i].result is .Some(r) { agent_after_event(r) } else { continue }
+        if agent_start_hook(mut a, event, i, 0) { return true }
+        a.calls[i].after = true
+    }
+    false
+}
+
 priv fn agent_poll_tools(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if a.settling {
+        if a.lsp.is_empty() || !a.lsp[0].waits() {
+            a.settling = false
+            agent_before_end(mut a, mut out)
+        }
+        return
+    }
+    if !a.hook.is_empty() && !agent_poll_hook(mut a, mut out) { return }
     let ar = std.mem.take(mut a.ask_result)
     if ar is .Some(r0) {
         let r = r0
@@ -2045,6 +2470,10 @@ priv fn agent_poll_tools(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
             a.tool_cursor += 1
             continue
         }
+        if !a.calls[pos].hooked && a.calls[pos].id != CHECK {
+            if agent_start_hook(mut a, "PreToolUse", pos, 0) { return }
+            a.calls[pos].hooked = true
+        }
         let parallel = agent_call_parallel(call)
         let active_total = a.proc_jobs.len() + a.fetch_jobs.len()
         if agent_has_serial_job(a) { break }
@@ -2057,9 +2486,20 @@ priv fn agent_poll_tools(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
             return
         }
         if !a.calls[pos].approved {
+            let ban = agent_banned(mut a, call)
+            if !ban.is_empty() {
+                a.refusal = "Forbidden by a rule of the user: $ban. Do not do the same in another way; say in your answer what you could not do."
+                a.refusal_words = "forbidden by $ban"
+                let r = agent_declined_result(mut a, call)
+                a.calls[pos].declined = true
+                agent_record_result(mut a, pos, mut r, mut out)
+                a.tool_cursor += 1
+                continue
+            }
             if !agent_may_run(mut a, pos, call) {
                 a.approval_pos = pos.to_i64()
                 a.phase = .Approval
+                a.ruled = a.calls[pos].asks || app.policy.judge(a.policy, a.undo.gate(call.clone(), a.cwd), a.cwd).0 == .Ask
                 out.push(.NeedApproval(agent_question(mut a, call)))
                 return
             }
@@ -2096,6 +2536,7 @@ priv fn agent_poll_tools(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
             }
         }
         if all {
+            if agent_hooks_after(mut a) { return }
             a.looking = !a.looking && a.undo.owes_look()
             if a.looking { return }
             if a.calls[0].id == CHECK { agent_checked(mut a, mut out) } else { agent_finish_tool_step(mut a, mut out) }
@@ -2191,7 +2632,7 @@ priv fn agent_begin_fetch(cfg: app.config.Config, call: app.types.ToolCall, slot
     let search = call.name == "search_web"
     let url = ""
     let body = std.bytes.Bytes.new()
-    let headers = "User-Agent: agent/0.1.0\n"
+    let headers = FETCH_HEADERS.clone()
     let host = "web search"
     let failed = "Search failed"
     let why = "Could not search the web"
@@ -2223,7 +2664,27 @@ priv fn agent_begin_fetch(cfg: app.config.Config, call: app.types.ToolCall, slot
         deadline_ms: std.u64.saturating_add(app.sys.C.now_ms(), FETCH_TIMEOUT_MS),
         search: search,
         args: call.args.clone(),
+        at: url,
     })
+}
+
+/// The first header tells app.net that this is a fetch.
+const FETCH_HEADERS: str = "User-Agent: agent/0.1.0\n"
+
+/// Follows a redirect: on the same site at once, to another one when the user lets the model go there. Otherwise says why not.
+priv fn agent_follow(mut a: Agent, mut j: FetchJob, to: str) -> str needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if app.permit.local_url(to) { return "it leads to a local address" }
+    if j.hops == MAX_HOPS { return "too many redirects" }
+    let call = app.types.ToolCall { id: "", name: "fetch", args: "{\"url\":${app.json.quoted(to)}}" }
+    let ban = agent_banned(mut a, call)
+    if !ban.is_empty() { return "it leads to $to, which a rule of the user forbids: $ban" }
+    if !app.permit.same_site(j.at, to) && !agent_allowed(mut a, call) { return "it leads to another site, $to. Fetch that address if you need it" }
+    j.net.close()
+    j.net = app.net.open(to, FETCH_HEADERS, std.bytes.Bytes.new())
+    j.body.clear()
+    j.at = to.clone()
+    j.hops += 1
+    ""
 }
 
 /// Starts a command, a fetch or a search. False when it could not start: then its result is in.
@@ -2269,12 +2730,21 @@ priv fn agent_hold(mut a: Agent, r: app.types.ToolResult) -> bool {
     true
 }
 
+@inline(never)
+priv fn agent_tool(mut a: Agent, move call: app.types.ToolCall) -> app.types.ToolResult needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if call.name == "grep" {
+        let leave = app.policy.unread(a.policy)
+        if !leave.is_empty() { call.args = app.json.with_field(call.args, "leave", app.json.quoted(leave)) ?? "" }
+    }
+    app.tools.run(call, a.cwd, mut a.undo)
+}
+
 /// Runs a call that ends at once.
 @inline(never)
 priv fn agent_run_now(mut a: Agent, call: app.types.ToolCall) -> app.types.ToolResult needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     a.editor_asked = false
     defer a.undo.editor.text = .None
-    if call.name != "job" { return app.tools.run(call, a.cwd, mut a.undo) }
+    if call.name != "job" { return agent_tool(mut a, call.clone()) }
     if (app.json.text_at(call.args, "action") ?? "") == "start" {
         let kind = agent_place(mut a, call).kind
         a.undo.log.miss("a background job was started", false)
@@ -2363,17 +2833,28 @@ priv fn agent_poll_fetches(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C,
             keep.push(move j)
             continue
         }
+        let stays = ""
+        if status < 0 && !late {
+            let why = j.net.error()
+            if why.starts_with(app.net.MOVED) {
+                stays = agent_follow(mut a, mut j, why[app.net.MOVED.len()..].clone())
+                if stays.is_empty() {
+                    keep.push(move j)
+                    continue
+                }
+            }
+        }
         let r = if late {
             let msg = if j.search { "Search timed out" } else { "Fetch timed out" }
             agent_failed(.Fetch, msg, msg)
         } else if eof && j.search {
             app.websearch.result(j.args, status, j.body.view_of())
         } else if eof && status == 200 {
-            let text = app.html.to_text(j.body, FETCH_TEXT_MAX)
+            let text = app.html.framed(j.at, app.html.to_text(j.body, FETCH_TEXT_MAX))
             app.types.ToolResult { ok: true, output: text, act: .Fetch, label: std.text.concat("Fetched ", j.host) }
         } else {
             let what = if j.search { "Search failed" } else { "Fetch failed" }
-            let msg = if status <= 0 { agent_error_msg(j.net, what) } else { "HTTP $status" }
+            let msg = if !stays.is_empty() { stays } else if status <= 0 { agent_error_msg(j.net, what) } else { "HTTP $status" }
             agent_failed(.Fetch, msg, if j.search { what } else { std.text.concat("Could not fetch ", j.host) })
         }
         j.net.close()
@@ -2391,6 +2872,11 @@ priv fn agent_stop_at_limit(mut a: Agent, mut out: Vec<Event>) -> bool needs { a
     } else if a.max_cost > 0 && a.used.cost >= a.max_cost {
         a.limit = .Cost
         why = "Stopped at the cost limit, ${app.activity.cost_text(a.used.cost)} spent"
+    } else if a.is_spent() {
+        a.limit = .Cost
+        why = agent_spent_text(a)
+    } else if a.crowded >= CROWDED {
+        why = "The model's window of ${app.models.tokens_text(a.context)} tokens is too small for this task: it fills up again right after each summary"
     } else { return false }
     agent_fail_turn(mut a, mut out, why)
     true
@@ -2400,7 +2886,8 @@ priv fn agent_stop_at_limit(mut a: Agent, mut out: Vec<Event>) -> bool needs { a
 priv fn agent_warn_of_limit(mut a: Agent) {
     if a.warned || a.msgs.is_empty() { return }
     let steps = a.max_steps > 10 && a.step >= a.max_steps / 5 * 4
-    if !steps && (a.max_cost == 0 || a.used.cost < a.max_cost / 5 * 4) { return }
+    let cost = (a.max_cost > 0 && a.used.cost >= a.max_cost / 5 * 4) || (a.budget > 0 && a.spent >= a.budget / 5 * 4)
+    if !steps && !cost { return }
     a.warned = true
     agent_add_note(mut a, "four fifths of what this task may use are gone. Finish with what you have now, then answer.")
 }
@@ -2417,6 +2904,8 @@ priv fn agent_add_note(mut a: Agent, note: str) {
 priv fn agent_finish_tool_step(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     agent_append_tool_results(mut a)
     if std.mem.take(mut a.dropped) { agent_add_note(mut a, "the output limit cut your reply inside one more call, which did not run. Send it again in smaller parts.") }
+    let news = agent_ask_servers(mut a)
+    if !news.is_empty() { agent_add_note(mut a, "a language server sees these errors in files that you changed. Some may have been there before, and some go away with your next change:\n$news") }
     agent_note_stale(mut a)
     agent_warn_of_limit(mut a)
     agent_flush_job_notes(mut a)
@@ -2453,6 +2942,8 @@ priv fn agent_next_step(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.Env
     } else if a.context == 0 {
         agent_ask_window(mut a)
     } else {
+        a.crowded = if a.compacted > 0 && a.step <= a.compacted + CROWDED_STEPS { a.crowded + 1 } else { 0 }
+        a.compacted = a.step
         agent_begin_job(mut a, .Compact, .NextStep)
     }
 }
@@ -2538,39 +3029,59 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
             .Err(pp) => { let _ = pp; 0u64 },
         }
     }
-    if a.pool == 0 {
-        let r = agent_failed(.Other, "Could not start agents", "Tasks not started")
-        agent_record_result(mut a, pos, mut r, mut out)
-        return
-    }
-    let why = std.hot.with_box_mut<app.subagent.Pool, Option<str>>(a.pool) { p => app.subagent.Pool.start(mut p, call.args.clone(), cfg, a.cwd.clone(), a.undo.log) }
+    // Where nobody watches, the end of the turn is the end of everything.
+    let back = a.hold_queue && (app.json.bool_at(call.args, "background") ?? false)
+    let why: Option<str> = if a.pool == 0 { .Some("Could not start agents") } else { std.hot.with_box_mut<app.subagent.Pool, Option<str>>(a.pool) { p => p.begin(call.args.clone(), cfg, a.cwd.clone(), a.undo.log, back, a.rate) } }
     if why is .Some(err) {
         let r = agent_failed(.Other, err, "Tasks not started")
         agent_record_result(mut a, pos, mut r, mut out)
         return
     }
     agent_began(mut a, pos, call, mut out)
-    a.task_pos = pos.to_i64()
-    a.task_used = app.types.Usage {}
+    if !back {
+        a.task_pos = pos.to_i64()
+        return
+    }
+    a.tasks_open = true
+    let r = agent_in_background(a, "At work in the background")
+    agent_record_result(mut a, pos, mut r, mut out)
+}
+
+priv fn agent_in_background(a: Agent, lead: str) -> app.types.ToolResult {
+    let names = std.hot.with_box_mut<app.subagent.Pool, str>(a.pool) { p => p.names() }
+    app.types.ToolResult { ok: true, output: "$lead: $names. Their reports come by themselves; do not wait for them.", act: .Other, label: "Agents work in the background" }
 }
 
 priv fn agent_sync_task_usage(mut a: Agent) {
     if a.pool == 0 { return }
-    let cur = std.hot.with_box_mut<app.subagent.Pool, app.types.Usage>(a.pool) { p => app.subagent.Pool.used(p) }
-    let d = app.types.Usage {
-        input: std.u64.saturating_sub(cur.input, a.task_used.input),
-        output: std.u64.saturating_sub(cur.output, a.task_used.output),
-        cached: std.u64.saturating_sub(cur.cached, a.task_used.cached),
-        cost: std.u64.saturating_sub(cur.cost, a.task_used.cost),
-    }
-    a.task_used = cur
+    let d = std.hot.with_box_mut<app.subagent.Pool, app.types.Usage>(a.pool) { p => p.take_used() }
     agent_add_usage(mut a, d)
 }
 
 priv fn agent_poll_tasks(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
-    if a.task_pos < 0 || a.pool == 0 { return }
+    if (a.task_pos < 0 && !a.tasks_open) || a.pool == 0 { return }
+    if a.task_pos >= 0 && a.hold_queue && !a.queued.is_empty() {
+        // The user has written, and the model can answer while they work.
+        let pos = a.task_pos.to_u64()
+        let _ = std.hot.with_box_mut<app.subagent.Pool, bool>(a.pool) { p => { p.detach(); true } }
+        a.task_pos = -1
+        a.tasks_open = true
+        let r = agent_in_background(a, "The user has written something, so the agents go on in the background")
+        agent_record_result(mut a, pos, mut r, mut out)
+        return
+    }
     let res = std.hot.with_box_mut<app.subagent.Pool, Option<app.types.ToolResult>>(a.pool) { p => app.subagent.Pool.poll(mut p) }
     agent_sync_task_usage(mut a)
+    if a.is_spent() { let _ = std.hot.with_box_mut<app.subagent.Pool, bool>(a.pool) { p => { p.stop(0); true } } }
+    if a.tasks_open {
+        let fresh = std.hot.with_box_mut<app.subagent.Pool, Vec<(str, str)>>(a.pool) { p => p.news() }
+        for n in fresh {
+            a.news.push(n.0.clone())
+            a.job_notes.push(n.1.clone())
+            a.jobs.news = true
+        }
+        a.tasks_open = std.hot.with_box_mut<app.subagent.Pool, bool>(a.pool) { p => p.active() > 0 }
+    }
     let .Some(r) = res else { return }
     let pos = a.task_pos.to_u64()
     a.task_pos = -1

@@ -55,6 +55,10 @@ pub const GATEWAY: str = "The gateway"
 
 pub fn Route.who(r: Route) -> str { if r.name.is_empty() { GATEWAY.clone() } else { r.name.clone() } }
 
+/// `problem` for somebody who is not in the interface.
+@inline(never)
+pub fn Route.for_shell(r: Route) -> str { r.problem.replace("/login", "${app.NAME} login").replace("/model", "--model") }
+
 pub fn Route.is_openrouter(r: Route) -> bool { r.base.starts_with("https://openrouter.ai/") }
 
 /// What its requests look like; `bare` after it has refused one.

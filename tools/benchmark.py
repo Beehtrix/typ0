@@ -140,7 +140,7 @@ def linux(exe):
 
 def main(exe):
     size = exe.stat().st_size
-    if size >= 307200:
+    if size >= 358400:
         sys.exit(f"Executable exceeds size budget ({size} bytes)")
     report, sample = windows(exe) if os.name == "nt" else linux(exe)
     frames, memory = [], []

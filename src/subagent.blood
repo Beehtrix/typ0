@@ -5,12 +5,25 @@ priv const MAX_TASKS: u64 = 8
 priv const MAX_RUN: u64 = 6
 priv const MAX_STEPS: u64 = 60
 priv const LIMIT_MS: u64 = 600_000
+/// In the background nobody waits for them.
+priv const LONG_MS: u64 = 1_800_000
+priv const MAX_ACTIVE: u64 = 16
+/// So many that are done stay ready to go on.
+priv const MAX_KEPT: u64 = 16
 priv const REPORT_MAX: u64 = 8192
 
 @derive(Copy, Eq) priv enum State { Queued, Running, Done }
 
 priv struct Task {
+    id: u64 = 0
     title: str
+    /// The call that waits for it, 0 in the background.
+    batch: u64 = 0
+    /// Its report has reached the model.
+    told: bool = false
+    /// Nothing is left of what it knew.
+    gone: bool = false
+    limit_ms: u64 = LIMIT_MS
     prompt: str = ""
     write: bool = false
     state: State = .Queued
@@ -30,59 +43,240 @@ pub struct Pool {
     spent: app.types.Usage = app.types.Usage {}
     base_mode: app.types.Mode = .Ask
     cwd: str = ""
+    session: str = ""
+    last: u64 = 0
+    /// The call that waits, 0 for none, and the number of the last one.
+    waits: u64 = 0
+    batches: u64 = 0
+    /// What `take_used` has told already.
+    counted: app.types.Usage = app.types.Usage {}
 }
 
 pub fn Pool.new() -> Pool { Pool {} }
 
 pub fn schema() -> str {
-    r#"{"type":"function","function":{"name":"task","description":"Run parallel subagents for independent searches, reviews or changes in separate files. Give each task all paths and context.","parameters":{"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"prompt":{"type":"string"},"write":{"type":"boolean","description":"Allow file changes, default read only"}},"required":["title","prompt"]}},"model":{"type":"string"}},"required":["tasks"]}}}"#
+    r#"{"type":"function","function":{"name":"task","description":"Run parallel subagents for independent searches, reviews or changes in separate files. Give each task all paths and context. An agent keeps what it knows: to ask more of one, or to correct it, send another prompt to its number.","parameters":{"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"prompt":{"type":"string"},"write":{"type":"boolean","description":"Allow file changes, default read only"},"agent":{"type":"integer","description":"The number of an earlier agent that goes on, in place of a new one"}},"required":["prompt"]}},"model":{"type":"string"},"background":{"type":"boolean","description":"Return at once; the reports come by themselves. For work that you need not wait for."}},"required":["tasks"]}}}"#
 }
 
-/// The file changes of the agents go to `log`, as changes of the turn that starts them.
-pub fn Pool.start(mut p: Pool, args: str, cfg: app.config.Config, cwd: str, log: app.checkpoint.Log) -> Option<str>
+/// Starts the tasks of a call, which then waits for them, or with `back` does not. The file changes of the agents go to `log`, as changes of the
+/// turn that starts them.
+pub fn Pool.begin(mut p: Pool, args: str, cfg: app.config.Config, cwd: str, log: app.checkpoint.Log, back: bool, rate: Vec<app.types.Model>) -> Option<str>
 needs { app.sys.C, std.sys.Fs, std.sys.Env } {
-    if p.tasks.len() > 0 { return .Some("agents are already running; wait for them to finish") }
     let list: Vec<Task> = []
     let parsed = read_tasks(args, mut list)
     if parsed is .Some(err) { return .Some(err) }
+    for t in list { if t.id > 0 && !p.tasks.any({ old => old.id == t.id && !old.gone }) { return .Some("there is no agent ${t.id} any more; start a new one with a title") } }
+    if p.active() + list.len() > MAX_ACTIVE { return .Some("$MAX_ACTIVE agents are at work already; wait for some of them") }
     let over = app.json.text_at(args, "model") ?? ""
     let model = if over.is_empty() { cfg.model.clone() } else { over }
-    let common = app.prompt.system(cwd, model)
-    common.push("\n\n# Subagent\nYou work for another agent, not the user. Do the task yourself. Reply with a compact report: findings with file paths and line numbers, what you changed, and what is open. Do not start other agents.\n")
-    p.spent = app.types.Usage {}
+    let common = ""
     p.base_mode = cfg.mode
     p.cwd = cwd.clone()
+    p.session = log.session.clone()
+    p.batches += 1
+    p.waits = if back { 0 } else { p.batches }
     let now = app.sys.C.now_ms()
-    let index: u64 = 0
-    for t in move list {
-        let c = app.config.Config { model: model.clone(), mode: if t.write && cfg.mode == .Auto { .Auto } else { .Ask }, sandbox: if cfg.mode == .Full { .Off } else { cfg.sandbox }, ..cfg.clone() }
-        let ag = app.agent.Agent.new(move c, cwd, "")
-        ag.reached = true
-        ag.undo.log = log.share(index + 1)
-        ag.max_steps = MAX_STEPS
-        let sys = common.clone()
-        if !t.write {
-            sys.push("You may only read files and run read-only commands; write, edit and other changes are declined.\n")
-        }
-        ag.msgs.push(app.types.Msg { role: .System, text: sys })
-        p.agents.push(move ag)
-        p.tasks.push(move t)
-        if index < MAX_RUN { begin_task(mut p, index, now) }
-        index += 1
+    // The oldest ones are forgotten.
+    for i in 0..p.tasks.len().saturating_sub(MAX_KEPT) {
+        if p.tasks[i].state != .Done || !p.tasks[i].told || list.any({ t => t.id == p.tasks[i].id }) { continue }
+        // Taking it out of the list would be a lot of code: what is left of it is small.
+        p.tasks[i].gone = true
+        p.agents[i].msgs.clear()
     }
+    for t in move list {
+        t.batch = p.waits
+        t.limit_ms = if back { LONG_MS } else { LIMIT_MS }
+        let mode: app.types.Mode = if t.write && cfg.mode == .Auto { .Auto } else { .Ask }
+        if t.id > 0 {
+            // What it changes from now on belongs to this turn.
+            for i in 0..p.tasks.len() { if p.tasks[i].id == t.id { p.agents[i].undo.log.turn = log.turn } }
+            go_on(mut p, t, mode, now)
+            continue
+        }
+        if common.is_empty() {
+            common = app.prompt.system(cwd, model)
+            common.push("\n\n# Subagent\nYou work for another agent, not the user. Do the task yourself. Reply with a compact report: findings with file paths and line numbers, what you changed, and what is open. Do not start other agents.\n")
+        }
+        let c = app.config.Config { model: model.clone(), mode: mode, sandbox: if cfg.mode == .Full { .Off } else { cfg.sandbox }, ..cfg.clone() }
+        enlist(mut p, t, c, common, log, if over.is_empty() { rate.clone() } else { [] })
+    }
+    fill_slots(mut p)
     .None
+}
+
+priv const READER: str = "You may only read files and run read-only commands; write, edit and other changes are declined.\n"
+
+@inline(never)
+priv fn enlist(mut p: Pool, move t: Task, move cfg: app.config.Config, system: str, log: app.checkpoint.Log, rate: Vec<app.types.Model>) {
+    let ag = app.agent.Agent.new(move cfg, p.cwd, "")
+    ag.reached = true
+    ag.helper = true
+    p.last += 1
+    t.id = p.last
+    ag.undo.log = log.share(p.last)
+    ag.max_steps = MAX_STEPS
+    ag.rate = rate.clone()
+    ag.msgs.push(app.types.Msg { role: .System, text: if t.write { system.clone() } else { "$system$READER" } })
+    p.agents.push(move ag)
+    p.tasks.push(move t)
+}
+
+/// Starts agents that only read, each with a title and a prompt of its own, and waits for them. `poll` answers when all are done.
+pub fn Pool.hire(mut p: Pool, jobs: Vec<(str, str)>, cfg: app.config.Config, cwd: str, system: str, rate: Vec<app.types.Model>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    p.base_mode = cfg.mode
+    p.cwd = cwd.clone()
+    p.batches += 1
+    p.waits = p.batches
+    for j in jobs {
+        let c = app.config.Config { mode: .Ask, sandbox: if cfg.mode == .Full { .Off } else { cfg.sandbox }, ..cfg.clone() }
+        enlist(mut p, Task { title: j.0.clone(), prompt: j.1.clone(), batch: p.waits, limit_ms: LONG_MS }, c, system, app.checkpoint.Log {}, rate)
+        p.agents[p.agents.len() - 1].impartial = true
+    }
+    fill_slots(mut p)
+}
+
+/// Another prompt for some of them, by their number.
+pub fn Pool.ask_again(mut p: Pool, prompts: Vec<(u64, str)>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    p.batches += 1
+    p.waits = p.batches
+    for a in prompts { go_on(mut p, Task { id: a.0, title: "", prompt: a.1.clone(), batch: p.waits, limit_ms: LONG_MS }, .Ask, app.sys.C.now_ms()) }
+    fill_slots(mut p)
+}
+
+/// What the agents of the last call have answered: number, answer, and why there is none.
+pub fn Pool.answers(p: Pool) -> Vec<(u64, str, str)> { [(p.tasks[i].id, last_report(p.agents[i]), p.tasks[i].cut.clone()) for i in 0..p.tasks.len() if p.tasks[i].batch == p.batches] }
+
+/// The same as before there was a background.
+pub fn Pool.start(mut p: Pool, args: str, cfg: app.config.Config, cwd: str, log: app.checkpoint.Log) -> Option<str>
+needs { app.sys.C, std.sys.Fs, std.sys.Env } { p.begin(args, cfg, cwd, log, false, []) }
+
+/// Another prompt for an agent: one that works reads it before its next step.
+priv fn go_on(mut p: Pool, t: Task, mode: app.types.Mode, now: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    for i in 0..p.tasks.len() {
+        if p.tasks[i].id != t.id { continue }
+        let more = t.write && !p.tasks[i].write
+        let prompt = if more { "${t.prompt}\n\nYou may change files now." } else { t.prompt.clone() }
+        if more {
+            p.tasks[i].write = true
+            p.agents[i].cfg.mode = mode
+        }
+        if !t.title.is_empty() { p.tasks[i].title = t.title.clone() }
+        p.tasks[i].batch = t.batch
+        p.tasks[i].limit_ms = t.limit_ms
+        if p.tasks[i].state == .Running {
+            p.tasks[i].deadline_ms = now + t.limit_ms
+            p.agents[i].submit(prompt)
+            return
+        }
+        p.tasks[i].prompt = prompt
+        p.tasks[i].state = .Queued
+        p.tasks[i].told = false
+        p.tasks[i].ok = true
+        p.tasks[i].cut = ""
+    }
+}
+
+/// How many work or wait for a place.
+pub fn Pool.active(p: Pool) -> u64 {
+    let n: u64 = 0
+    for t in p.tasks { if t.state != .Done { n += 1 } }
+    n
+}
+
+/// "agent 3 (title)" for each that works in this call or, without one, in the background.
+pub fn Pool.names(p: Pool) -> str {
+    std.text.join([name_of(t) for t in p.tasks if t.state != .Done && t.batch == p.waits], ", ")
+}
+
+priv fn name_of(t: Task) -> str { "agent ${t.id} (${t.title})" }
+
+/// The call waits no longer; its agents go on in the background.
+pub fn Pool.detach(mut p: Pool) {
+    for t in mut p.tasks {
+        if t.batch != p.waits { continue }
+        t.batch = 0
+        t.deadline_ms = std.u64.saturating_add(t.deadline_ms, LONG_MS - LIMIT_MS)
+        t.limit_ms = LONG_MS
+    }
+    p.waits = 0
+}
+
+/// Reports of agents in the background that have ended since the last time: a line for the user and all of it for the model.
+pub fn Pool.news(mut p: Pool) -> Vec<(str, str)> needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let out: Vec<(str, str)> = []
+    for i in 0..p.tasks.len() {
+        if p.tasks[i].state != .Done || p.tasks[i].batch != 0 || p.tasks[i].told { continue }
+        p.tasks[i].told = true
+        let t = p.tasks[i]
+        let how = if t.ok { "has finished in ${app.activity.time_text(t.took_ms)}" } else { "did not finish: ${t.cut}" }
+        out.push(("${name_of(t)} $how", "${name_of(t)} $how. Its report:\n${report(p, i)}\n${std.mem.take(mut p.agents[i].told)}"))
+    }
+    out
+}
+
+/// The agents for the list of jobs: number, name and what it does.
+pub fn Pool.items(p: Pool) -> Vec<(u64, str, str)> { [(p.tasks[i].id, name_of(p.tasks[i]), row_state(p, i)) for i in 0..p.tasks.len() if !p.tasks[i].gone] }
+
+/// What an agent has said last.
+pub fn Pool.said(p: Pool, id: u64) -> str {
+    for i in 0..p.tasks.len() { if p.tasks[i].id == id { return last_report(p.agents[i]) } }
+    ""
+}
+
+/// Stops one agent, or all with 0. It keeps what it knows.
+pub fn Pool.stop(mut p: Pool, id: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let now = app.sys.C.now_ms()
+    for i in 0..p.tasks.len() {
+        if (id != 0 && p.tasks[i].id != id) || p.tasks[i].state == .Done { continue }
+        if p.tasks[i].state == .Running { halt(mut p, i) } else { p.tasks[i].deadline_ms = now + p.tasks[i].limit_ms }
+        p.tasks[i].ok = false
+        p.tasks[i].cut = "the user stopped it"
+        finish_task(mut p, i, now)
+        p.agents[i].stop_all()
+    }
+}
+
+/// Stops its work, and takes the end of the turn, which would end the next one.
+priv fn halt(mut p: Pool, i: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    p.agents[i].cancel()
+    let rest: Vec<app.agent.Event> = []
+    p.agents[i].poll(mut rest)
+}
+
+/// Stops the agents whose changes belong to this turn or a later one.
+pub fn Pool.stop_since(mut p: Pool, turn: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    for i in 0..p.tasks.len() {
+        if p.tasks[i].state == .Done || p.agents[i].undo.log.turn < turn { continue }
+        // Nobody wants its report any more.
+        p.tasks[i].told = true
+        p.stop(p.tasks[i].id)
+    }
+}
+
+/// What all agents have used since the last time.
+pub fn Pool.take_used(mut p: Pool) -> app.types.Usage {
+    let all = p.used()
+    let was = p.counted
+    p.counted = all
+    app.types.Usage {
+        input: all.input.saturating_sub(was.input),
+        output: all.output.saturating_sub(was.output),
+        cached: all.cached.saturating_sub(was.cached),
+        cost: all.cost.saturating_sub(was.cost),
+    }
 }
 
 pub fn Pool.poll(mut p: Pool) -> Option<app.types.ToolResult>
 needs { app.sys.C, std.sys.Fs, std.sys.Env } {
-    if p.tasks.len() == 0 { return .None }
+    if p.waits == 0 && p.active() == 0 { return .None }
     let events: Vec<app.agent.Event> = []
     let now = app.sys.C.now_ms()
     for i in 0..p.tasks.len() {
         if p.tasks[i].state != .Running { continue }
         if p.tasks[i].deadline_ms > 0 && now >= p.tasks[i].deadline_ms {
-            p.tasks[i].cut = "Stopped after ${LIMIT_MS / 60_000} minutes"
-            p.agents[i].cancel()
+            p.tasks[i].ok = false
+            p.tasks[i].cut = "Stopped after ${p.tasks[i].limit_ms / 60_000} minutes"
+            halt(mut p, i)
             finish_task(mut p, i, now)
             continue
         }
@@ -99,7 +293,7 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
                     p.tasks[i].steps += 1
                 }
                 .NeedApproval(call) => {
-                    if approval_choice(p.tasks[i].write, p.base_mode, p.cwd, call) == 0 {
+                    if !p.agents[i].ruled && approval_choice(p.tasks[i].write, p.base_mode, p.cwd, call) == 0 {
                         p.agents[i].answer(0)
                     } else {
                         p.agents[i].refuse("Not allowed: ${if p.tasks[i].write { "this needs the user's approval, which a subagent cannot ask for" } else { "this agent may only read" }}. Say in your report what is left to do.", "")
@@ -109,31 +303,27 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
                     p.tasks[i].ok = false
                     p.tasks[i].cut = why
                 }
-                .TurnEnd => finish_task(mut p, i, now),
+                // With another prompt from the agent that it works for, it has already begun again.
+                .TurnEnd => { if p.agents[i].phase == .Idle { finish_task(mut p, i, now) } }
                 _ => {}
             }
         }
     }
     fill_slots(mut p)
-    let all = true
-    for i in 0..p.tasks.len() {
-        if p.tasks[i].state != .Done {
-            all = false
-            break
-        }
-    }
-    if all { return finish_all(mut p) }
-    .None
+    if p.waits == 0 || p.tasks.any({ t => t.batch == p.waits && t.state != .Done }) { return .None }
+    finish_all(mut p)
 }
 
 pub fn Pool.rows(p: Pool, cols: u64) -> Vec<str> needs { app.sys.C } {
     let rows: Vec<str> = []
     if cols == 0 { return rows }
     let now = app.sys.C.now_ms()
-    for i in 0..p.tasks.len() {
+    let shown: Vec<u64> = [i for i in 0..p.tasks.len() if p.tasks[i].state != .Done || (p.waits > 0 && p.tasks[i].batch == p.waits)]
+    for k in 0..shown.len() {
+        let i = shown[k]
         let t = p.tasks[i]
-        let ms = if t.state == .Running { (now + LIMIT_MS).saturating_sub(t.deadline_ms) } else { t.took_ms }
-        rows.push(app.fleet.row(if i + 1 == p.tasks.len() { "  └ " } else { "  ├ " }, t.title, row_state(p, i), t.steps, ms, p.agents[i].used.cost, cols))
+        let ms = if t.state == .Running { (now + t.limit_ms).saturating_sub(t.deadline_ms) } else { t.took_ms }
+        rows.push(app.fleet.row(if k + 1 == shown.len() { "  └ " } else { "  ├ " }, "${t.id} ${t.title}", row_state(p, i), t.steps, ms, p.agents[i].used.cost, cols))
     }
     rows
 }
@@ -180,15 +370,27 @@ pub fn Pool.cancel(mut p: Pool) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     }
     p.agents = []
     p.tasks = []
+    p.waits = 0
     p.spent = app.types.Usage {}
+    p.counted = app.types.Usage {}
+}
+
+/// Esc: the agents that the call waits for stop, those in the background go on.
+pub fn Pool.interrupt(mut p: Pool) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    if p.waits == 0 { return }
+    for t in [t.id for t in p.tasks if t.batch == p.waits] { p.stop(t) }
+    for t in mut p.tasks { if t.batch == p.waits { t.told = true } }
+    p.waits = 0
 }
 
 /// One line per task, for the question to the user.
 pub fn titles(args: str) -> Vec<str> {
     let list: Vec<Task> = []
     let _ = read_tasks(args, mut list)
-    [if t.write { "${t.title} (may change files)" } else { t.title.clone() } for t in list]
+    [if t.write { "${heading(t)} (may change files)" } else { heading(t) } for t in list]
 }
+
+priv fn heading(t: Task) -> str { if t.id == 0 { t.title.clone() } else { "agent ${t.id} goes on: ${app.shell.one_line(t.prompt)}" } }
 
 priv fn read_tasks(args: str, mut out: Vec<Task>) -> Option<str> {
     let span = app.json.find_field(args, "tasks") ?? (0u64, 0u64)
@@ -199,10 +401,12 @@ priv fn read_tasks(args: str, mut out: Vec<Task>) -> Option<str> {
         if !one.starts_with("{") { return .Some("each task must be an object with title and prompt") }
         let title = app.json.text_at(one, "title") ?? ""
         let prompt = app.json.text_at(one, "prompt") ?? ""
-        if title.is_empty() || prompt.is_empty() { return .Some("each task needs a non-empty title and prompt") }
+        let id = app.json.num_at(one, "agent") ?? 0
+        if (title.is_empty() && id == 0) || prompt.is_empty() { return .Some("each task needs a non-empty title and prompt") }
+        if id > 0 && out.any({ t => t.id == id }) { return .Some("agent $id stands there twice") }
         if title.contains("\n") || title.contains("\r") { return .Some("task title must be one line") }
         if out.len() >= MAX_TASKS { return .Some("at most 8 tasks in one call") }
-        out.push(Task { title: title, prompt: prompt, write: app.json.bool_at(one, "write") ?? false })
+        out.push(Task { id: id, title: title, prompt: prompt, write: app.json.bool_at(one, "write") ?? false })
     }
     .None
 }
@@ -234,9 +438,10 @@ priv fn row_state(p: Pool, i: u64) -> str {
 priv fn finish_task(mut p: Pool, i: u64, now: u64) {
     if p.tasks[i].state == .Done { return }
     p.tasks[i].state = .Done
-    p.tasks[i].took_ms = (now + LIMIT_MS).saturating_sub(p.tasks[i].deadline_ms)
+    p.tasks[i].took_ms = (now + p.tasks[i].limit_ms).saturating_sub(p.tasks[i].deadline_ms)
     p.tasks[i].doing = ""
     add_usage(mut p.spent, p.agents[i].used)
+    p.agents[i].used = app.types.Usage {}
 }
 
 priv fn last_report(a: app.agent.Agent) -> str {
@@ -250,7 +455,7 @@ priv fn last_report(a: app.agent.Agent) -> str {
     ""
 }
 
-priv fn add_usage(mut u: app.types.Usage, v: app.types.Usage) {
+pub fn add_usage(mut u: app.types.Usage, v: app.types.Usage) {
     u.input = std.u64.saturating_add(u.input, v.input)
     u.output = std.u64.saturating_add(u.output, v.output)
     u.cached = std.u64.saturating_add(u.cached, v.cached)
@@ -260,7 +465,7 @@ priv fn add_usage(mut u: app.types.Usage, v: app.types.Usage) {
 priv fn begin_task(mut p: Pool, i: u64, now: u64) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     p.tasks[i].state = .Running
     p.tasks[i].steps = 1
-    p.tasks[i].deadline_ms = std.u64.saturating_add(now, LIMIT_MS)
+    p.tasks[i].deadline_ms = std.u64.saturating_add(now, p.tasks[i].limit_ms)
     let pr = p.tasks[i].prompt.clone()
     p.tasks[i].prompt = ""
     p.agents[i].submit(pr)
@@ -281,35 +486,36 @@ priv fn fill_slots(mut p: Pool) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     }
 }
 
-priv fn finish_all(mut p: Pool) -> Option<app.types.ToolResult> needs { app.sys.C, std.sys.Fs } {
+/// What the agent says at the end; the whole of a long one is in a file.
+priv fn report(p: Pool, i: u64) -> str needs { std.sys.Fs, std.sys.Env } {
+    let body = last_report(p.agents[i])
+    if body.is_empty() { return "(no report)" }
+    if body.len() <= REPORT_MAX { return body }
+    let path = app.spill.save(p.session, "agent-${p.tasks[i].id}", body)
+    "${body[..body.floor_char_boundary(REPORT_MAX)]}...\n${if path.is_empty() { "" } else { "(All of it is in $path)" }}"
+}
+
+priv fn finish_all(mut p: Pool) -> Option<app.types.ToolResult> needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let out = std.bytes.Bytes.new()
     let ok = true
     let added: u64 = 0
     let removed: u64 = 0
     let path = ""
     let told = ""
-    let n = p.tasks.len()
-    for i in 0..n {
+    let n: u64 = 0
+    for i in 0..p.tasks.len() {
+        if p.tasks[i].batch != p.waits { continue }
+        n += 1
+        p.tasks[i].told = true
         // Nobody else knows of them.
         p.agents[i].stop_all()
-        if i > 0 { out.push_str("\n\n") }
-        out.push_str("## ")
-        out.push_str(p.tasks[i].title)
-        out.push_byte('\n')
-        let body = last_report(p.agents[i])
+        if n > 1 { out.push_str("\n\n") }
+        out.push_str("## Agent ${p.tasks[i].id}: ${p.tasks[i].title}\n")
         if !p.tasks[i].cut.is_empty() { out.push_str("(It did not finish: ${p.tasks[i].cut}. What it said last:)\n") }
-        if body.is_empty() {
-            out.push_str("(no report)")
-        } else if body.len() > REPORT_MAX {
-            let part: view str = body[0..body.floor_char_boundary(REPORT_MAX - 3)]
-            out.push_str(part)
-            out.push_str("...")
-        } else {
-            out.push_str(body)
-        }
-        told.push(p.agents[i].told)
+        out.push_str(report(p, i))
+        told.push(std.mem.take(mut p.agents[i].told))
         if !p.tasks[i].ok { ok = false }
-        for r in p.agents[i].results {
+        for r in std.mem.take(mut p.agents[i].results) {
             added = std.u64.saturating_add(added, r.added)
             removed = std.u64.saturating_add(removed, r.removed)
             if !r.path.is_empty() && !path.contains(r.path) {
@@ -318,19 +524,9 @@ priv fn finish_all(mut p: Pool) -> Option<app.types.ToolResult> needs { app.sys.
             }
         }
     }
+    p.waits = 0
     let label = if n == 1 { "Ran 1 agent" } else { "Ran $n agents" }
     out.push_str(told)
     if !told.is_empty() { label.push("; the sandbox speaks of .git at the end of the report") }
-    let result = app.types.ToolResult {
-        ok: ok,
-        output: out.to_str() ?? "",
-        act: .Other,
-        label: label,
-        added: added,
-        removed: removed,
-        path: path,
-    }
-    p.agents = []
-    p.tasks = []
-    .Some(result)
+    .Some(app.types.ToolResult { ok: ok, output: out.to_str() ?? "", act: .Other, label: label, added: added, removed: removed, path: path })
 }

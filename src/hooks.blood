@@ -1,0 +1,111 @@
+/// Commands of the user that run around the tools, written as in Claude Code: "hooks" in ~/.typ0/config.json holds, for each event, matchers
+/// and what they run. Those of a project are not read, because a repository could run anything that way.
+namespace app.hooks
+
+pub struct Hook { event: str, matcher: str, pub command: str, pub timeout_ms: u64 }
+
+/// What a hook wants. Without anything the call goes on.
+pub struct Verdict {
+    /// Why the call must not run, or what is still to do.
+    pub block: str = ""
+    pub allow: bool = false
+    pub ask: bool = false
+    /// Arguments to use instead, as a JSON object.
+    pub args: str = ""
+    /// What the model gets to read as well.
+    pub note: str = ""
+}
+
+priv const USUAL_MS: u64 = 60_000
+/// A single word of a command line may not be longer on Linux.
+priv const WORD_MAX: u64 = 100_000
+priv const SHOWN: u64 = 20_000
+
+pub fn load(cfg: app.config.Config) -> Vec<Hook> {
+    let out: Vec<Hook> = []
+    let raw: [u8] = cfg.hooks
+    let pos: u64 = 0
+    while app.json.next_field(raw, pos) is .Some(step) {
+        let .Some(f) = step.0 else { break }
+        pos = step.1
+        let event = app.json.string_span(raw, f.key_start, f.key_end) ?? continue
+        for group in app.json.items(cfg.hooks[f.val_start..f.val_end].clone()) {
+            for h in app.json.items(app.json.raw_at(group, "hooks")) {
+                let command = app.json.text_at(h, "command") ?? continue
+                let seconds = app.json.num_at(h, "timeout") ?? 0
+                out.push(Hook { event: event.clone(), matcher: app.json.text_at(group, "matcher") ?? "", command: command, timeout_ms: if seconds > 0 { std.num.min(seconds, 86_400) * 1000 } else { USUAL_MS } })
+            }
+        }
+    }
+    out
+}
+
+/// The next hook for the event from `from` on, or how many there are.
+pub fn next(hooks: Vec<Hook>, event: str, tool: str, from: u64) -> u64 {
+    for i in from..hooks.len() {
+        let h = hooks[i]
+        if h.event != event { continue }
+        if h.matcher.is_empty() || h.matcher == "*" || tool.is_empty() { return i }
+        for one in h.matcher.split("|") { if app.search.glob_match(one.trim().replace(".*", "*"), tool) { return i } }
+    }
+    hooks.len()
+}
+
+/// The shell line that runs a hook with `input` on its standard input.
+pub fn line(h: Hook, input: str, session: str, cwd: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let lead = "export CLAUDE_PROJECT_DIR=${app.command.word(cwd)}\n"
+    let word = app.command.word(input)
+    if word.len() < WORD_MAX { return "${lead}printf %s $word | {\n${h.command}\n}" }
+    "$lead{\n${h.command}\n} < ${app.command.word(app.spill.save(session, "hook", input))}"
+}
+
+/// The JSON that a hook reads.
+pub fn input(event: str, call: app.types.ToolCall, result: Option<app.types.ToolResult>, session: str, cwd: str) -> str {
+    let out = app.record.open()
+    app.record.text(mut out, "session_id", session)
+    app.record.text(mut out, "cwd", cwd)
+    app.record.text(mut out, "hook_event_name", event)
+    if !call.name.is_empty() {
+        app.record.text(mut out, "tool_name", app.policy.name_of(call))
+        let args = if app.json.is_object(call.args) { call.args.clone() } else { "{}" }
+        // Hooks that were written for Claude Code look for these names.
+        for name in [("path", "file_path"), ("old_text", "old_string"), ("new_text", "new_string")] {
+            let value = app.json.text_at(args, name.0) ?? continue
+            if name.0 == "path" && !value.starts_with("/") { value = std.path.normalize("$cwd/$value") }
+            args = app.json.with_field(args, name.1, app.json.quoted(value)) ?? args
+        }
+        app.record.raw(mut out, "tool_input", args)
+    }
+    if result is .Some(r) {
+        app.record.raw(mut out, "tool_response", "{")
+        app.record.flag(mut out, "success", r.ok)
+        app.record.text(mut out, "stdout", r.output[..r.output.floor_char_boundary(SHOWN)])
+        out.push_byte('}')
+    }
+    out.push_byte('}')
+    out.into_str_lossy()
+}
+
+/// Reads how a hook ended: 2 blocks, and what it printed says why. After 0 it may have printed a JSON object with more.
+pub fn verdict(code: i32, printed: str) -> Verdict {
+    let text = printed.trim()
+    if code == 2 { return Verdict { block: if text.is_empty() { "a hook of the user forbids it" } else { cut(text) } } }
+    if code != 0 { return Verdict {} }
+    // Errors that were printed too stand around it.
+    let json = if app.json.is_object(text) { text.clone() } else { "" }
+    if json.is_empty() { for l in text.split("\n") { if app.json.is_object(l) { json = l.clone() } } }
+    if json.is_empty() { return Verdict {} }
+    let own = app.json.raw_at(json, "hookSpecificOutput")
+    let word = app.json.text_at(own, "permissionDecision") ?? (app.json.text_at(json, "decision") ?? "")
+    let why = app.json.text_at(own, "permissionDecisionReason") ?? (app.json.text_at(json, "reason") ?? "")
+    let v = Verdict { allow: word == "allow" || word == "approve", ask: word == "ask", note: cut(app.json.text_at(own, "additionalContext") ?? "") }
+    if word == "deny" || word == "block" { v.block = if why.is_empty() { "a hook of the user forbids it" } else { cut(why) } }
+    let args = app.json.raw_at(own, "updatedInput")
+    if app.json.is_object(args) {
+        if app.json.text_at(args, "file_path") is .Some(path) { args = app.json.with_field(args, "path", app.json.quoted(path)) ?? args }
+        v.args = args
+    }
+    v
+}
+
+priv fn cut(text: str) -> str { text[..text.floor_char_boundary(SHOWN)].clone() }

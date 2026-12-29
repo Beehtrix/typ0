@@ -8,6 +8,15 @@ pub struct Config {
     pub base: str = GATEWAY
     pub key: str = ""
     pub theme: str = ""
+    /// Millionths of a dollar that a conversation may cost, 0 for no limit.
+    pub budget: u64 = 0
+    /// The JSON text of "permissions" and of "hooks", which app.policy and app.hooks read.
+    pub rules: str = ""
+    pub hooks: str = ""
+    /// Language servers may look at what the agent changes.
+    pub lsp: bool = true
+    /// The interface shows what the model thinks.
+    pub thoughts: bool = false
     pub sandbox: app.sandbox.Level = .On
     /// The JSON text of "providers", which app.providers reads when a request needs it.
     pub providers: str = ""
@@ -42,6 +51,9 @@ pub fn load() -> Config needs { std.sys.Fs, std.sys.Env } {
 pub fn save(key: str, value: str) -> bool needs { std.sys.Fs, std.sys.Env } {
     write_field(key, app.json.quoted(value))
 }
+
+/// Writes the rules of app.policy, "" for none.
+pub fn save_rules(value: str) -> bool needs { std.sys.Fs, std.sys.Env } { write_field("permissions", value) }
 
 /// Stores the gateway key, or the key of a provider; "" removes it. The file has mode 0600.
 pub fn save_key(provider: str, key: str) -> bool needs { std.sys.Fs, std.sys.Env } {
@@ -189,12 +201,22 @@ priv fn parse_text(text: str) -> Option<Config> {
             if app.json.string_span(bytes, f.val_start, f.val_end) is .Some(v) { cfg.key = v }
         } else if app.json.key_is(bytes, f.key_start, f.key_end, "theme") {
             if app.json.string_span(bytes, f.val_start, f.val_end) is .Some(v) { cfg.theme = v }
+        } else if app.json.key_is(bytes, f.key_start, f.key_end, "budget") {
+            if app.json.string_span(bytes, f.val_start, f.val_end) is .Some(v) { cfg.budget = app.cli.dollars(v) }
         } else if app.json.key_is(bytes, f.key_start, f.key_end, "sandbox") {
             if app.json.string_span(bytes, f.val_start, f.val_end) is .Some(v) {
                 if app.sandbox.parse_level(v) is .Some(l) { cfg.sandbox = l }
             }
         } else if app.json.key_is(bytes, f.key_start, f.key_end, "providers") {
             cfg.providers = text[f.val_start..f.val_end].clone()
+        } else if app.json.key_is(bytes, f.key_start, f.key_end, "permissions") {
+            cfg.rules = text[f.val_start..f.val_end].clone()
+        } else if app.json.key_is(bytes, f.key_start, f.key_end, "lsp") {
+            cfg.lsp = text[f.val_start..f.val_end] != "\"off\"" && text[f.val_start..f.val_end] != "false"
+        } else if app.json.key_is(bytes, f.key_start, f.key_end, "thoughts") {
+            cfg.thoughts = text[f.val_start..f.val_end] == "\"on\"" || text[f.val_start..f.val_end] == "true"
+        } else if app.json.key_is(bytes, f.key_start, f.key_end, "hooks") {
+            cfg.hooks = text[f.val_start..f.val_end].clone()
         }
     }
 }

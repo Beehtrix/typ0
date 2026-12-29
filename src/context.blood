@@ -1,0 +1,81 @@
+/// What fills the context window, for /context.
+namespace app.context
+
+priv const BAR: u64 = 60
+priv const LARGEST: u64 = 5
+
+priv const PARTS: [str; 9] = ["instructions", "tools", "your messages", "replies", "thoughts", "files read", "command output", "other results", "pictures"]
+priv const COLORS: [str; 9] = [app.style.SOFT, app.style.DIM, app.style.BLOOD, app.style.BRIGHT, app.style.YELLOW, app.style.GREEN, app.style.RED, app.style.PURPLE, app.style.LINK]
+
+pub fn rows(a: app.agent.Agent, cols: u64) -> Vec<str> {
+    let parts: [u64; 9] = [0; 9]
+    parts[1] = tokens(app.tools.schemas(true).len())
+    // The largest messages, by their place.
+    let top: Vec<u64> = []
+    for i in 0..a.msgs.len() {
+        let m = a.msgs[i]
+        let call = if m.role == .Tool { call_of(a.msgs, i).name } else { "" }
+        let at: u64 = match m.role { .System => 0, .User => 2, .Assistant => 3, .Tool => if call == "read" { 5 } else if call == "bash" || call == "job" { 6 } else { 7 } }
+        parts[at] += tokens(m.text.len())
+        parts[8] += app.images.tokens(m)
+        parts[4] += tokens(m.reasoning.len() + m.sealed.len())
+        for c in m.calls { parts[3] += tokens(c.args.len()) }
+        if m.role != .User && m.role != .Tool { continue }
+        let k = top.len()
+        while k > 0 && a.msgs[top[k - 1]].text.len() < m.text.len() { k -= 1 }
+        top.insert(k, i) ?? ()
+        top.truncate(LARGEST)
+    }
+    let total: u64 = 0
+    for p in parts { total += p }
+    let window = if a.context > 0 { a.context } else { 128_000 }
+    let out: Vec<str> = ["  about ${app.models.tokens_text(total)} of ${app.models.tokens_text(window)} tokens${if a.context > 0 { "" } else { ", which is a guess" }}", ""]
+    let bar = "  "
+    let room = std.num.min(BAR, cols.saturating_sub(4))
+    let used: u64 = 0
+    let sum: u64 = 0
+    for k in 0..parts.len() {
+        sum += parts[k]
+        // Each part ends where the sum of all so far does, so that rounding never adds up.
+        let end = std.num.min(room, (sum * room + window / 2) / std.num.max(window, 1))
+        if end > used { bar.push(app.style.paint(COLORS[k], std.text.repeat("█", end - used))) }
+        used = std.num.max(used, end)
+    }
+    bar.push(app.style.paint(app.style.RULE, std.text.repeat("░", room - used)))
+    out.push(bar)
+    out.push("")
+    for k in 0..parts.len() { if parts[k] > 0 { out.push(row(app.style.paint(COLORS[k], "█"), parts[k], window, PARTS[k])) } }
+    for i in top {
+        let m = a.msgs[i]
+        if tokens(m.text.len()) * 100 < window { break }
+        if i == top[0] {
+            out.push("")
+            out.push("  the largest")
+        }
+        out.push(row(" ", tokens(m.text.len()), window, if m.role == .User { app.session.title_line(m.text) } else { app.tools.doing(call_of(a.msgs, i)) }))
+    }
+    let limit = app.compact.threshold(a.context)
+    out.push("")
+    out.append_move(app.width.wrap("A summary takes the place of the conversation at ${app.models.tokens_text(limit)}. /compact makes one now, /compact the API design keeps that in detail, and esc esc or /fork leaves out the latest part.", cols, "  ", "  "))
+    for line in mut out { line = app.width.fit(line, cols) }
+    out
+}
+
+priv fn row(mark: str, size: u64, window: u64, name: str) -> str {
+    let p = size * 1000 / std.num.max(window, 1)
+    "  $mark ${app.width.pad(app.models.tokens_text(size), 7)}${app.width.pad("${p / 10}.${p % 10}%", 7)}${app.style.paint(app.style.DIM, app.picker.clean(name))}"
+}
+
+priv fn tokens(bytes: u64) -> u64 { bytes * 10 / 36 }
+
+/// The call that a result belongs to.
+priv fn call_of(msgs: Vec<app.types.Msg>, at: u64) -> app.types.ToolCall {
+    let i = at
+    while i > 0 {
+        i -= 1
+        if msgs[i].role != .Assistant { continue }
+        for c in msgs[i].calls { if c.id == msgs[at].call_id { return c.clone() } }
+        break
+    }
+    app.types.ToolCall { id: "", name: "", args: "{}" }
+}

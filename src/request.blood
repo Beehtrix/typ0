@@ -20,6 +20,8 @@ pub struct Options {
     pub session: str = ""
     /// DeepSeek and Moonshot want the model's thoughts back.
     pub echo: bool = false
+    /// What stands before some of Claude's thoughts is not what it was: the server leaves those out instead of refusing them all.
+    pub unbind: bool = false
     pub eyes: app.images.Eyes = app.images.Eyes {}
 }
 

@@ -8,5 +8,6 @@ const struct fence *fence_of(const uint8_t *text, size_t len);  // NULL when thi
 int fence_enter(const struct fence *f);  // in a forked child: only system calls. 0 ok, and then there is no way back
 int fence_strict(const struct fence *f);
 const char *fence_wrapper(const struct fence *f);  // macOS: the profile, when commands have to go through sandbox-exec
+const char *fence_profile(const struct fence *f);  // macOS: the profile, for sandbox-exec
 const char *fence_temp(void);  // "TMPDIR=..." for commands behind a fence, NULL to leave it
 #endif

@@ -36,11 +36,13 @@ pub fn estimate(msgs: Vec<app.types.Msg>) -> u64 {
     total
 }
 
-pub fn needed(size: u64, context: u64) -> bool {
+pub fn needed(size: u64, context: u64) -> bool { size >= threshold(context) }
+
+/// From how many tokens on a summary takes the place of the conversation.
+pub fn threshold(context: u64) -> u64 {
     let window = if context == 0 { UNKNOWN_CONTEXT } else { std.num.min(context, LONG_CONTEXT) }
     // 80 percent of the window; the remaining fifth leaves room for the reply.
-    let threshold = window / 5 * 4 + window % 5 * 4 / 5
-    size >= threshold
+    window / 5 * 4 + window % 5 * 4 / 5
 }
 
 /// The instruction that asks the model for a summary of the conversation.

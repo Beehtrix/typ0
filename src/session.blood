@@ -358,7 +358,10 @@ priv fn title_of(msgs: [app.types.Msg]) -> str {
 }
 
 /// Whether a user message holds nothing of the user: rules of the project, or news of jobs.
-pub fn is_note(text: str) -> bool { text.starts_with(app.rules.TAG) || text.starts_with("Background job update:") }
+pub fn is_note(text: str) -> bool {
+    text.starts_with(app.rules.TAG) || text.starts_with("Background job update:") || text.starts_with(app.agent.SEES) || text.starts_with(app.agent.NOT_DONE) ||
+        text.starts_with("${app.agent.CHECK_FAILED} Find the cause")
+}
 
 /// Where the user's own words begin in a message: behind what "!" and /undo did before them.
 pub fn own_from(text: str) -> u64 {
@@ -410,6 +413,11 @@ priv fn push_messages(mut out: std.bytes.Bytes, msgs: [app.types.Msg]) {
         app.record.text(mut out, "role", role_name(m.role))
         app.record.text(mut out, "text", m.text)
         app.record.text(mut out, "reasoning", m.reasoning)
+        if !m.sealed.is_empty() {
+            app.record.text(mut out, "sealed", m.sealed)
+            app.record.number(mut out, "sealer", m.sealer)
+        }
+        if m.at > 0 { app.record.number(mut out, "at", m.at) }
         app.record.raw(mut out, "calls", "[")
         for i in 0..m.calls.len() {
             out.push_str(if i > 0 { ",{" } else { "{" })
@@ -456,7 +464,9 @@ priv fn parse_line(raw: str) -> Option<app.types.Msg> {
             media = app.images.from_json(line, app.json.array_items(line, f.val_start, f.val_end) ?? [])
         }
     }
-    .Some(app.types.Msg { role, text, reasoning, calls, call_id, media, row })
+    let sealed = app.json.text_at(raw, "sealed") ?? ""
+    let sealer = app.json.num_at(raw, "sealer") ?? 0
+    .Some(app.types.Msg { role, text, reasoning, sealed, sealer, at: app.json.num_at(raw, "at") ?? 0, calls, call_id, media, row })
 }
 
 /// The tool calls in one line of a session.

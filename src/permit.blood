@@ -28,6 +28,7 @@ pub fn place(mode: app.types.Mode, call: app.types.ToolCall, workspace: str, gua
     let cmd = targ(call.args, "command")
     let risky = cmd == "" || command_risky(in_workspace(cmd, workspace), "$workspace/", 0)
     if !risky && app.shell.needs_keys(cmd, guard == 2) { return Place { ask: mode == .Ask, keys: true } }
+    if touches_rules(cmd) { return Place { kind: .Work } }
     let kind: app.sandbox.Kind = if has_word(cmd, OUTSIDERS) || (risky && reaches_out(cmd, workspace)) { .Open } else { .Work }
     if kind == .Work && !risky && (mode == .Auto || only_reads(cmd, workspace)) { return Place { ask: false, kind: .Work } }
     // Tidying up its own test files is no reason to ask.
@@ -38,6 +39,9 @@ pub fn place(mode: app.types.Mode, call: app.types.ToolCall, workspace: str, gua
     }
     Place { ask: true, kind: kind }
 }
+
+/// Whether it may change what the project forbids, see app.policy.
+priv fn touches_rules(cmd: str) -> bool { cmd.contains(".claude/settings") && !app.shell.read_only(cmd) }
 
 /// Whether it reads in the workspace and does nothing else: then ask mode lets it run.
 priv fn only_reads(cmd: str, ws: str) -> bool { app.shell.read_only(cmd) && !leaves(cmd, ws) }
@@ -161,7 +165,7 @@ priv fn decide(call: app.types.ToolCall, ws: str, ask: bool) -> Verdict needs { 
     if job || b_eq(nb, b"bash") {
         let cmd = targ(call.args, "command")
         if asks_outside(call.args) { return .Ask }
-        if cmd != "" && !command_risky(cmd, ws, 0) && (!ask || only_reads(cmd, ws)) {
+        if cmd != "" && !touches_rules(cmd) && !command_risky(cmd, ws, 0) && (!ask || only_reads(cmd, ws)) {
             return .Run
         }
         return .Ask
@@ -172,7 +176,8 @@ priv fn decide(call: app.types.ToolCall, ws: str, ask: bool) -> Verdict needs { 
         }
         let raw = targ(call.args, "path")
         // Many files of .git lead to programs that git runs.
-        if raw != "" && !path_secret(raw) && !path_git_meta(raw) && under_workspace(raw, ws) {
+        // Its rules forbid things, see app.policy.
+        if raw != "" && !path_secret(raw) && !path_git_meta(raw) && !raw.contains(".claude/settings") && under_workspace(raw, ws) {
             return .Run
         }
         return .Ask
@@ -476,7 +481,14 @@ pub fn url_host(url: str) -> str {
     std.text.from_utf8_lossy(ub[start..i])
 }
 
-priv fn local_url(url: str) -> bool {
+/// Whether `to` is on the same site as `from`: the same host, or one is a part of the other, as with www.
+pub fn same_site(from: str, to: str) -> bool {
+    let (a, b) = (url_host(from), url_host(to))
+    !a.is_empty() && (a == b || a.ends_with(".$b") || b.ends_with(".$a"))
+}
+
+/// Whether the address is written as one of this computer or of the network around it.
+pub fn local_url(url: str) -> bool {
     let host = url_host(url)
     let hb: [u8] = host
     if hb.len() == 0 { return false }
@@ -722,7 +734,10 @@ pub fn describe(call: app.types.ToolCall, ws: str, preview: Vec<str>) -> Panel n
     } else if name == "remember" {
         p.options = ["1. Yes", "2. No"]
     } else {
-        p.options = ["1. Yes", "2. Yes, and don't ask again for ${grant(call, ws).what}", "3. No"]
+        p.options = ["1. Yes", "2. Yes, and don't ask again for ${grant(call, ws).what}"]
+        let rule = app.policy.suggest(call)
+        if !rule.is_empty() { p.options.push("3. Yes, and allow ${visible(rule)} in every session") }
+        p.options.push("${p.options.len() + 1}. No")
     }
     p
 }

@@ -1,0 +1,170 @@
+/// The changes file by file on the whole screen, for /diff: those that are not committed, and those of this conversation.
+namespace app.viewer
+
+pub struct File { pub path: str, diff: str, added: u64 = 0, removed: u64 = 0 }
+
+@derive(Copy, Eq) pub enum Act { Stay, Close, Mention }
+
+pub struct Viewer {
+    /// Not committed, and of this conversation.
+    pub sets: [Vec<File>; 2]
+    pub set: u64 = 0
+    at: u64 = 0
+    top: u64 = 0
+    /// The painted diff of a file, and which one at what width.
+    rows: Vec<str> = []
+    painted: u64 = 0
+    page: u64 = 1
+}
+
+priv const NAMES: [str; 2] = ["not committed", "from this conversation"]
+/// So wide a window has the list of files beside the diff.
+priv const WIDE: u64 = 100
+priv const LIST_MOST: u64 = 44
+priv const ROWS_MOST: u64 = 20_000
+
+/// The files in the output of `git diff`.
+pub fn split(text: str) -> Vec<File> {
+    let out: Vec<File> = []
+    let start = 0u64
+    if !text.starts_with("diff --git ") { start = (text.find("\ndiff --git ") ?? return out) + 1 }
+    while start < text.len() {
+        let end = if (try text.find_from("\ndiff --git ", start)) is .Ok(i) { i + 1 } else { text.len() }
+        out.push(read(text[start..end].clone()))
+        start = end
+    }
+    out
+}
+
+priv fn read(part: str) -> File {
+    let f = File { path: "", diff: part.clone() }
+    let body = false
+    let old = ""
+    for line in part.split("\n") {
+        if line.starts_with("@@ ") { body = true }
+        if body {
+            if line.starts_with("+") { f.added += 1 } else if line.starts_with("-") { f.removed += 1 }
+        } else if line.starts_with("--- a/") { old = line[6..].clone() }
+        else if line.starts_with("+++ b/") { f.path = line[6..].clone() }
+        else if line.starts_with("rename to ") { f.path = line[10..].clone() }
+    }
+    if f.path.is_empty() { f.path = old }
+    if f.path.is_empty() {
+        // Only its mode has changed, or it is no text: the two names on the first line are the same.
+        let line = part[..part.find("\n") ?? part.len()].clone()
+        f.path = line[(line.rfind(" b/") ?? 8) + 3..].clone()
+    }
+    f.path = f.path.trim_end()
+    f
+}
+
+/// One file with its text before and now.
+pub fn between(path: str, old: str, now: str) -> File {
+    let s = app.diff.stat(old, now)
+    File { path: path.clone(), diff: app.diff.unified(old, now, path), added: s.added, removed: s.removed }
+}
+
+pub fn Viewer.path(v: Viewer) -> str { if v.sets[v.set].get_view(v.at) is .Some(f) { f.path.clone() } else { "" } }
+
+priv fn counts(added: u64, removed: u64) -> str {
+    let out = ""
+    if added > 0 { out.push(" ${app.style.paint(app.style.GREEN, "+$added")}") }
+    if removed > 0 { out.push(" ${app.style.paint(app.style.RED, "-$removed")}") }
+    out
+}
+
+/// What there is to say when a file has no lines to show.
+priv fn silence(diff: str) -> str { if diff.contains("\nBinary files ") { "  not a text" } else if diff.contains("\nrename ") { "  only renamed" } else { "  only its mode has changed, or it is empty" } }
+
+/// `rows` rows.
+pub fn Viewer.view(mut v: Viewer, cols: u64, rows: u64) -> Vec<str> {
+    let n = v.sets[v.set].len()
+    let added: u64 = 0
+    let removed: u64 = 0
+    let widest: u64 = 0
+    for f in v.sets[v.set] {
+        added += f.added
+        removed += f.removed
+        widest = std.num.max(widest, app.width.cells(f.path) + app.width.cells(counts(f.added, f.removed)))
+    }
+    let out: Vec<str> = ["  ${app.style.paint(app.style.BRIGHT, "${app.search.counted(n, "file", "files")} ${NAMES[v.set]}")}${counts(added, removed)}", ""]
+    let list = if cols >= WIDE && n > 1 { std.num.min(widest + 2, LIST_MOST) } else { 0 }
+    if list == 0 && n > 0 {
+        let f = v.sets[v.set][v.at]
+        out[1] = "  ${app.style.paint(app.style.SOFT, f.path)}${counts(f.added, f.removed)}${app.style.paint(app.style.DIM, "  ${v.at + 1} of $n")}"
+        out.push("")
+    }
+    let room = std.num.max(1u64, rows.saturating_sub(out.len() + 2))
+    let wide = cols - (if list > 0 { list + 2 } else { 0 })
+    let want = (((v.at + 1) << 1 | v.set) << 20) + wide
+    if n > 0 && v.painted != want {
+        let f = v.sets[v.set][v.at]
+        v.rows = app.diff.paint(f.diff, f.path, wide, ROWS_MOST)
+        if v.rows.is_empty() { v.rows = [silence(f.diff)] }
+        v.painted = want
+    }
+    if n == 0 { v.rows = ["  No changes"] }
+    v.page = room
+    v.top = std.num.min(v.top, v.rows.len().saturating_sub(room))
+    // The chosen file stays in the list.
+    let first = std.num.min(v.at.saturating_sub(room / 2), n.saturating_sub(room))
+    for i in 0..room {
+        let row = if v.top + i < v.rows.len() { v.rows[v.top + i].clone() } else { "" }
+        if list > 0 {
+            let left = ""
+            if first + i < n {
+                let f = v.sets[v.set][first + i]
+                let tail = counts(f.added, f.removed)
+                let room = list.saturating_sub(app.width.cells(tail) + 1)
+                let name = app.width.pad(end_of(f.path, room.saturating_sub(1)), room)
+                left = if first + i == v.at { app.style.paint(app.style.SELECTED, " $name${app.style.plain(tail)}") } else { " ${app.style.paint(app.style.DIM, name)}$tail" }
+            }
+            row = "${app.width.pad(left, list)} ${app.style.paint(app.style.RULE, "│")}$row"
+        }
+        out.push(row)
+    }
+    out.push("")
+    let seen = std.num.min(100u64, (v.top + room) * 100 / std.num.max(v.rows.len(), 1))
+    out.push(app.style.paint(app.style.DIM, "  ←→ file    ↑↓ space scroll    esc close    enter mention    tab ${NAMES[1 - v.set]}    $seen%"))
+    for line in mut out { line = app.width.fit(line, cols) }
+    out
+}
+
+/// The end of a path says more than its start.
+priv fn end_of(path: str, cols: u64) -> str {
+    let from: u64 = 0
+    while app.width.cells(path[from..]) + (if from > 0 { 1 } else { 0 }) > cols && from < path.len() { from += std.num.max(std.text.decode_char(path, from).len, 1) }
+    if from == 0 { path.clone() } else { "…${path[from..]}" }
+}
+
+pub fn Viewer.key(mut v: Viewer, k: app.keys.Key) -> Act {
+    let n = v.sets[v.set].len()
+    let on = k is .Right || (k is .Text(t) && t == "n")
+    let back = k is .Left || (k is .Text(t) && t == "p")
+    if (on || back) && n > 0 {
+        v.at = (v.at + (if on { 1 } else { n - 1 })) % n
+        v.top = 0
+        return .Stay
+    }
+    match k {
+        .Esc => return .Close,
+        .Enter => return if n > 0 { .Mention } else { .Close },
+        .Up => { v.top = v.top.saturating_sub(1) }
+        .Down => { v.top += 1 }
+        .PageUp => { v.top = v.top.saturating_sub(v.page) }
+        .PageDown => { v.top += v.page }
+        .Home => { v.top = 0 }
+        .End => { v.top = v.rows.len() }
+        .Tab => {
+            v.set = 1 - v.set
+            v.at = 0
+            v.top = 0
+        }
+        .Text(t) => {
+            if t == "q" { return .Close }
+            if t == " " { v.top += v.page }
+        }
+        _ => {}
+    }
+    .Stay
+}

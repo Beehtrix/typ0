@@ -1,0 +1,124 @@
+/// Prompts that come again while the interface is open. With a command in backquotes only that runs each time, and the model hears of it when
+/// it has printed something else than before, so waiting costs nothing.
+namespace app.loops
+
+priv const USUAL_MS: u64 = 600_000
+priv const LEAST_MS: u64 = 10_000
+priv const OUTPUT_MAX: u64 = 16 << 20
+priv const SHOWN: u64 = 65536
+
+pub struct Loop {
+    pub id: u64 = 0
+    pub every: u64 = USUAL_MS
+    pub command: str = ""
+    pub prompt: str = ""
+    pub at: u64 = 0
+    handle: i32 = -1
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Of what the command printed last, with its exit code.
+    seen: u64 = 0
+    /// The prompt waits for the model to be free.
+    due: bool = false
+    pub output: str = ""
+}
+
+pub struct Loops { pub list: Vec<Loop> = [], last: u64 = 0 }
+
+/// "10m `gh run list` tell me what broke": a time, a command and a prompt, of which one of the last two may be missing.
+pub fn parse(text: str) -> Option<Loop> {
+    let rest = text.trim()
+    let l = Loop {}
+    let word = rest[..rest.find(" ") ?? rest.len()].clone()
+    let ms = app.cli.duration(word)
+    if ms > 0 {
+        l.every = std.num.max(ms, LEAST_MS)
+        rest = rest[word.len()..].trim()
+    }
+    if rest.starts_with("`") {
+        let end = rest.find_from("`", 1) ?? return .None
+        l.command = rest[1..end].trim()
+        rest = rest[end + 1..].trim()
+        if rest.is_empty() { rest = "Tell me in a sentence or two what is new here." }
+    }
+    l.prompt = rest.clone()
+    if rest.is_empty() { .None } else { .Some(l) }
+}
+
+/// Its first run is now.
+pub fn Loops.add(mut s: Loops, move l: Loop, now: u64) -> u64 {
+    s.last += 1
+    l.id = s.last
+    l.at = now
+    s.list.push(l)
+    s.last
+}
+
+/// Stops one, or all with 0. How many there were.
+pub fn Loops.stop(mut s: Loops, id: u64) -> u64 needs { app.sys.C } {
+    let before = s.list.len()
+    for l in mut s.list { if (id == 0 || l.id == id) && l.handle >= 0 { close(mut l) } }
+    s.list.retain { l => id != 0 && l.id != id }
+    before - s.list.len()
+}
+
+priv fn close(mut l: Loop) needs { app.sys.C } {
+    app.sys.C.proc_kill(l.handle)
+    app.sys.C.proc_close(l.handle)
+    l.handle = -1
+}
+
+/// Runs what is due. Answers the loop whose prompt goes out now; only when the model is `free` is there one.
+pub fn Loops.poll(mut s: Loops, now: u64, free: bool, cwd: str) -> Option<Loop> needs { app.sys.C } {
+    for l in mut s.list {
+        if l.handle >= 0 {
+            listen(mut l)
+            // One that hangs gives way to the next run.
+            if l.handle >= 0 && now >= l.at { close(mut l) }
+        }
+        if now >= l.at && l.handle < 0 {
+            l.at = now + l.every
+            if l.command.is_empty() { l.due = true } else {
+                l.out.clear()
+                l.handle = app.sys.C.proc_spawn(l.command, cwd)
+            }
+        }
+    }
+    if !free { return .None }
+    for l in mut s.list {
+        if !l.due { continue }
+        l.due = false
+        return .Some(Loop { id: l.id, command: l.command.clone(), prompt: l.prompt.clone(), output: std.mem.take(mut l.output) })
+    }
+    .None
+}
+
+priv fn listen(mut l: Loop) needs { app.sys.C } {
+    let code = app.command.drain(l.handle, mut l.out, OUTPUT_MAX) ?? return
+    l.handle = -1
+    let text = std.text.from_utf8_lossy(l.out.view_of()).trim_end()
+    text = text[..text.floor_char_boundary(SHOWN)].clone()
+    if code != 0 { text.push("${if text.is_empty() { "" } else { "\n" }}[exit code $code]") }
+    let sum = std.hash.wyhash(text, 1) | 1
+    if sum == l.seen { return }
+    l.seen = sum
+    l.output = text
+    l.due = true
+}
+
+/// How long nothing happens, -1 without a loop.
+pub fn Loops.timeout_ms(s: Loops, now: u64) -> i64 {
+    let best: i64 = -1
+    for l in s.list {
+        let left = if l.handle >= 0 { 250 } else { l.at.saturating_sub(now).to_i64() }
+        if best < 0 || left < best { best = left }
+    }
+    best
+}
+
+pub fn Loop.title(l: Loop) -> str { "every ${time(l.every)} ${if l.command.is_empty() { "" } else { "`${l.command}` " }}${l.prompt}".replace("\n", " ") }
+
+/// "10m", "90s" or "2h", as it is written.
+pub fn time(ms: u64) -> str {
+    let s = ms / 1000
+    if s % 3600 == 0 { "${s / 3600}h" } else if s % 60 == 0 { "${s / 60}m" } else { "${s}s" }
+}

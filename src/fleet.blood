@@ -12,6 +12,10 @@ priv const LONGEST_PAUSE_MS: u64 = 60_000
 /// So much of the files that a patch changes is held until it is in.
 priv const PATCH_BYTES: u64 = 1 << 30
 priv const INPUT_MAX: u64 = 64 << 20
+/// Agents in a row that end with the same error before they have said a word, after others have worked: the credit is used up, for example.
+priv const LATE_ERRORS: u64 = 8
+/// How much longer an agent may take in all while the gateway makes it wait.
+priv const REST_MS: u64 = 3_600_000
 
 /// With copies: Preparing makes one, Indexing notes what is in it, Collecting writes its patch, and Ready waits until the patch before is in.
 @derive(Copy, Eq) priv enum Stage { Free, Preparing, Indexing, Working, Checking, Collecting, Ready, Applying }
@@ -55,6 +59,11 @@ priv struct Worker {
     whole: bool = false
     /// The gateway refused its last request.
     refused: bool = false
+    /// So long it has waited for the gateway, which does not count as its own time.
+    rested: u64 = 0
+    /// The answer as JSON, with --schema, and how often it did not fit.
+    value: str = ""
+    misfits: u64 = 0
 }
 
 /// A file that agents change. The line `last` keeps it until it is done.
@@ -72,6 +81,9 @@ priv struct Fleet {
     fence_told: bool = false
     cwd: str
     system: str = ""
+    schema: str = ""
+    /// Prices, for models whose server does not say what a request has cost.
+    prices: app.catalog.Catalog = app.catalog.Catalog {}
     /// Where the copies are, when there are any.
     run: app.clone.Run = app.clone.Run {}
     applying: bool = false
@@ -135,18 +147,23 @@ priv fn manage(mut f: Fleet, mut team: Vec<Worker>, args: app.cli.Args) -> u8 ne
         std.sys.Stdio.write_out(help_text(race)) ?? return 1
         return 0
     }
+    app.cli.choose(mut f.cfg, args)
     if !args.model.is_empty() { f.cfg.model = f.models[0].clone() }
-    if !args.effort.is_empty() { f.cfg.effort = args.effort.clone() }
-    if args.mode is .Some(m) { f.cfg.mode = m }
     if race { f.o.isolated = true }
     if f.o.max_cost == 0 { f.o.max_cost = std.u64.MAX }
     if f.o.jobs == 0 { f.o.jobs = if race { std.num.max(f.models.len(), 3) } else { 8 } }
     let problem = if args.prompt.trim_view().is_empty() && args.into.is_empty() { "no prompt" }
         else if f.o.jobs > MAX_AGENTS { "at most $MAX_AGENTS at once" }
         else if race && args.check.is_empty() { "--check is missing: the command that tells whether a try is good" }
+        else if race && !args.schema.is_empty() { "--schema only works with ask and each" }
         else if !race && std.sys.Stdio.is_tty(0) { "no lines. Pipe them in, like: git ls-files | ${app.NAME} each \"...\"" }
         else { "" }
     if !problem.is_empty() { return refuse(race, problem) }
+    if !args.schema.is_empty() {
+        f.schema = std.sys.Fs.read_text(args.schema) ?? return refuse(false, "cannot read ${args.schema}")
+        let why = app.schema.problem(f.schema)
+        if !why.is_empty() { return refuse(false, "${args.schema}: $why") }
+    }
     if !f.o.into.is_empty() {
         f.o.jobs = 1
         f.o.retries = 0
@@ -158,7 +175,7 @@ priv fn manage(mut f: Fleet, mut team: Vec<Worker>, args: app.cli.Args) -> u8 ne
         if !f.o.into.is_empty() { break }
         let route = if model.is_empty() { app.providers.route(f.cfg, f.cfg.model) } else { app.providers.route(f.cfg, model) }
         if !route.problem.is_empty() {
-            let _ = refuse(race, route.problem.replace("/login", "${app.NAME} login").replace("/model", "--model"))
+            let _ = refuse(race, route.for_shell())
             return 1
         }
     }
@@ -177,6 +194,9 @@ priv fn manage(mut f: Fleet, mut team: Vec<Worker>, args: app.cli.Args) -> u8 ne
         }
         read_items(mut f, std.text.from_utf8_lossy(input.view_of()))
         open_journal(mut f)
+    }
+    if args.max_cost > 0 {
+        for m in f.models { if app.catalog.unpriced(f.cfg, if m.is_empty() { f.cfg.model } else { m }) { f.prices.load_prices(f.cfg) } }
     }
     let why = app.clone.open(mut f.run, f.cwd, f.o.isolated)
     if f.o.isolated {
@@ -245,6 +265,7 @@ Keep them out of sh -c '...' in a check: that second shell would read a file nam
 
   -j, --jobs <n>          agents at the same time (8)
       --isolated          a copy of the project for each agent; what passes comes back as a patch
+      --schema <file>     each answer must be JSON that fits this JSON Schema; it is the \"value\" of its result
   -c, --continue          leave out the lines that this command has finished before
   -m, --model <id>
 "
@@ -513,6 +534,7 @@ priv fn begin(mut f: Fleet, mut w: Worker) needs { app.sys.C, std.sys.Fs, std.sy
 
 priv fn start_agent(mut f: Fleet, mut w: Worker) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     if f.models.len() > 1 { w.agent.cfg.model = f.models[w.item % f.models.len()].clone() }
+    w.agent.set_rate(f.prices.price_of(w.agent.cfg))
     w.agent.cwd = w.cwd.clone()
     // The time limit of the agent ends its patience.
     w.agent.retry_budget_ms = 0
@@ -520,7 +542,9 @@ priv fn start_agent(mut f: Fleet, mut w: Worker) needs { app.sys.C, std.sys.Fs, 
     let system = if f.o.isolated { "${app.prompt.system(w.cwd, w.agent.cfg.model)}$ALONE" } else { f.system.clone() }
     if f.o.prove { system.push("Fix the product only. Leave checks, scripts and tests unchanged.\n") }
     w.agent.msgs.push(app.types.Msg { role: .System, text: system })
-    w.work(fill(f, f.o.prompt, w.item, false))
+    let prompt = fill(f, f.o.prompt, w.item, false)
+    if !f.schema.is_empty() { prompt.push("${app.schema.ASK}${f.schema}") }
+    w.work(prompt)
 }
 
 priv fn Worker.work(mut w: Worker, prompt: str) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
@@ -608,8 +632,8 @@ priv fn check_limits(mut f: Fleet, mut team: [Worker]) {
     } else if f.now >= f.ends {
         f.stop = "Stopped at the time limit"
         f.code = 5
-    } else if f.good == 0 && f.same_errors >= 3 {
-        f.stop = "Stopped, because every agent fails"
+    } else if f.same_errors >= (if f.good == 0 { 3u64 } else { LATE_ERRORS }) {
+        f.stop = "Stopped, because every agent fails${if f.good == 0 { "" } else { " now" }}"
         f.code = 1
     }
     if f.stop.is_empty() { return }
@@ -682,6 +706,19 @@ priv fn serve(mut f: Fleet, mut w: Worker) needs { app.sys.C, std.sys.Fs, std.sy
 
 priv fn turn_done(mut f: Fleet, mut w: Worker) needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     bank(mut f, mut w)
+    if w.why.is_empty() && !f.schema.is_empty() {
+        match app.schema.take(f.schema, last_words(w.agent)) {
+            .Ok(value) => { w.value = value }
+            .Err(why) => {
+                if w.misfits < 2 {
+                    w.misfits += 1
+                    w.work(app.schema.again(why))
+                    return
+                }
+                w.why = "the answer does not fit the schema: $why"
+            }
+        }
+    }
     if !w.why.is_empty() {
         verdict(mut f, mut w, false)
     } else if f.o.check.is_empty() || f.o.prove {
@@ -883,7 +920,7 @@ priv fn verdict(mut f: Fleet, mut w: Worker, ok: bool) needs { app.sys.C, std.sy
 /// Books what the last turn used and changed.
 priv fn bank(mut f: Fleet, mut w: Worker) {
     let u = w.agent.used
-    if w.agent.unpriced { f.unpriced = true }
+    if w.agent.cost_open() { f.unpriced = true }
     add_usage(mut f.spent, u)
     w.agent.used = app.types.Usage {}
     add_usage(mut w.used, u)
@@ -959,15 +996,11 @@ priv fn result_json(f: Fleet, w: Worker, ok: bool) -> std.bytes.Bytes {
     app.record.flag(mut out, "ok", ok)
     app.record.text(mut out, "error", w.why)
     app.record.text(mut out, "final_output", last_words(w.agent))
+    if !w.value.is_empty() { app.record.raw(mut out, "value", w.value.replace("\n", " ")) }
     app.record.number(mut out, "tries", w.tries)
     app.record.number(mut out, "steps", w.steps)
-    app.record.raw(mut out, "usage", "{")
-    app.record.number(mut out, "input", w.used.input)
-    app.record.number(mut out, "output", w.used.output)
-    app.record.number(mut out, "cached", w.used.cached)
-    app.record.number(mut out, "cost", w.used.cost)
-    out.push_byte('}')
-    let price = if !f.o.into.is_empty() { "not_requested" } else if !w.agent.priced { "unknown" } else if w.agent.unpriced { "partial" } else { "reported" }
+    app.record.usage(mut out, w.used)
+    let price = if !f.o.into.is_empty() { "not_requested" } else { w.agent.cost_status() }
     app.record.text(mut out, "cost_status", price)
     app.record.raw(mut out, "files_changed", "[")
     for k in 0..w.paths.len() {
@@ -1017,6 +1050,9 @@ priv fn hold_back(mut f: Fleet, mut w: Worker) {
     }
     w.agent.retry_deadline = f.turn
     f.turn += f.gap
+    let rest = std.num.min(w.agent.retry_deadline.saturating_sub(f.now), REST_MS.saturating_sub(w.rested))
+    w.rested += rest
+    w.until = std.u64.saturating_add(w.until, rest)
 }
 
 /// Its next step would be a request.
@@ -1029,7 +1065,7 @@ priv fn is_held(f: Fleet, w: Worker) -> bool {
 /// An agent wants something that needs a yes. Changes that the mode allows wait for `grant`.
 priv fn ask_file(mut f: Fleet, mut w: Worker, call: app.types.ToolCall) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     w.whole = call.name == "write"
-    if !w.whole && call.name != "edit" || app.permit.check(f.cfg.mode, call, f.cwd) != .Run {
+    if w.agent.ruled || !w.whole && call.name != "edit" || app.permit.check(f.cfg.mode, call, f.cwd) != .Run {
         w.agent.refuse(app.ask.NOT_APPROVED, "")
         return
     }
@@ -1221,10 +1257,10 @@ priv fn done_line(f: Fleet, w: Worker, ok: bool) -> str {
 priv fn summary(mut f: Fleet, team: [Worker]) needs { app.sys.C, std.sys.Fs, std.sys.Stdio } {
     f.now = app.sys.C.now_ms()
     if f.o.max_cost != std.u64.MAX && (f.unpriced || f.cut_off) {
-        say(mut f, "Some costs were not reported. --max-cost only covers reported costs")
+        say(mut f, "Nobody says what some requests have cost, so --max-cost does not cover them")
     }
     let line = totals(f, f.spent.cost, 0)
-    line.push(" (↑${app.activity.count_text(f.spent.input)} ↓${app.activity.count_text(f.spent.output)})")
+    line.push(app.activity.token_text(f.spent))
     if !f.stop.is_empty() { line = "${f.stop}: $line" }
     if f.o.race {
         say(mut f, line)

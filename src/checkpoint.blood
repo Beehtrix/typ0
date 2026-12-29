@@ -12,7 +12,7 @@ pub struct Log {
     pub session: str = ""
     /// 0, or the number of a subagent.
     pub part: u64 = 0
-    turn: u64 = 0
+    pub turn: u64 = 0
     title: str = ""
     titled: bool = false
     dir: str = ""
@@ -256,6 +256,23 @@ pub fn Log.turns(mut l: Log) -> Vec<Turn> needs { app.sys.C, std.sys.Fs, std.sys
         i -= 1
         let g = groups[done[i]]
         out.push(Turn { id: g.id, title: g.title.clone(), files: by_path(g.changes).len() })
+    }
+    out
+}
+
+/// What the turns that stand changed, all together: path, text before and text now.
+pub fn Log.sum(mut l: Log) -> Vec<(str, str, str)> needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let out: Vec<(str, str, str)> = []
+    let groups = read_log(mut l)
+    let all: Vec<Change> = []
+    for i in standing(groups).0 { for c in groups[i].changes { all.push(c.clone()) } }
+    for g in by_path(all) {
+        // The newest change comes first.
+        let c = all[g.rows[g.rows.len() - 1]]
+        let old = if c.old.is_empty() { "" } else { std.text.from_utf8_lossy(get(l, c.old) ?? continue) }
+        let .Ok(file) = load(c.path, NAMED_BYTES) else { continue }
+        let now = std.text.from_utf8_lossy(file.data)
+        if old != now { out.push((c.path.clone(), old, now)) }
     }
     out
 }
