@@ -74,9 +74,38 @@ priv fn replace(place: str, mut why: str) -> str needs { app.sys.C, std.sys.Fs, 
         why = "Upgrade failed, nothing was changed. ${done.1.trim()}"
         return ""
     }
-    let notes = "${app.NAME} $version is in place of ${app.VERSION}\n"
-    for line in (app.json.text_at(latest.1, "body") ?? "").split("\n") { notes.push("${app.picker.clean(line)}\n") }
-    notes
+    let person = std.sys.Stdio.is_tty(1)
+    let cols = if person { std.num.max((app.sys.C.term_size() >> 16).to_u64(), 40) } else { 80 }
+    let new = std.text.join(titles(app.json.text_at(latest.1, "body") ?? "", cols), "\n")
+    if !person || !app.style.colors() { new = app.style.plain(new) }
+    "${app.NAME} $version is in place of ${app.VERSION}\n${if new.is_empty() { "" } else { "\n$new\n" }}\nAll that is new: $WEB/tag/$tag"
+}
+
+/// The names of what is new: a row for each part of the notes, with the bold starts of its points.
+priv fn titles(notes: str, cols: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let part = ""
+    let names: Vec<str> = []
+    let more: u64 = 0
+    // The line at the end closes the last part.
+    for line in "$notes\n****".split("\n") {
+        let text = app.picker.clean(line).trim().replace("`", "")
+        if text.starts_with("- **") {
+            let name = text[4..text.find_from("**", 4) ?? text.len()].clone()
+            names.push(if name.ends_with(".") { name[..name.len() - 1].clone() } else { name })
+        } else if text.starts_with("- ") || text.starts_with("* ") { more += 1 }
+        else if text.len() >= 4 && text.starts_with("**") && text.ends_with("**") {
+            if !names.is_empty() {
+                if more > 0 { names.push("$more more") }
+                let lead = if part.is_empty() { "  " } else { "  ${app.style.paint(app.style.DIM, app.width.pad(part, 16))}" }
+                out.append_move(app.width.wrap(std.text.join(names, " · "), cols, lead, if part.is_empty() { "  " } else { std.text.repeat(" ", 18) }))
+            }
+            names.clear()
+            more = 0
+            part = text[2..text.len() - 2].clone()
+        }
+    }
+    out
 }
 
 priv fn is_tag(tag: str) -> bool {
