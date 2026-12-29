@@ -239,7 +239,8 @@ int32_t sys_stdout_write(const uint8_t *data, size_t len) {
             struct pollfd p = {STDOUT_FILENO, POLLOUT, 0};
             int pr = poll(&p, 1, 30000);
             if (pr < 0 && errno == EINTR) continue;
-            if (pr <= 0 || !(p.revents & POLLOUT)) return -1;
+            // macOS cannot poll /dev/null and says NVAL; when it is a closed one, the write fails.
+            if (pr <= 0 || !(p.revents & (POLLOUT | POLLNVAL))) return -1;
         }
         size_t chunk = !g_raw_on && len > PIPE_BUF ? PIPE_BUF : len;
         ssize_t n = write(STDOUT_FILENO, data, chunk);

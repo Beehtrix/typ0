@@ -762,6 +762,9 @@ static void repeats(void) {
     check(strstr(last_request, "your last 5 steps only repeated") != NULL, "the model heard of it before", results());
 }
 
+/* macOS cannot poll it. */
+static void nowhere(void) { ask("nowhere", "exec \"$TYP0\" ask 'say hello' >/dev/null", ANSWER, ANSWER, 0, "an answer that goes to /dev/null is no failure"); }
+
 /* A command that gives itself a time gets it. */
 static void slow(void) {
     ask("slow", "exec \"$TYP0\" ask --mode full 'wait'",
@@ -1449,7 +1452,7 @@ static const struct {
     {"hostile", hostile},
 #endif
     {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
-    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"broken-edits", broken_edits}, {"slow", slow}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
+    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"broken-edits", broken_edits}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
     {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
 };
