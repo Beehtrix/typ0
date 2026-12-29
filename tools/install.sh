@@ -55,9 +55,10 @@ staged=""
 trap 'rm -rf "$tmpdir" "$staged"' EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM
 
-fetch --max-filesize 307199 "$base/$asset" -o "$tmpdir/$asset" || die "could not download $asset"
+most=358400
+fetch --max-filesize $((most - 1)) "$base/$asset" -o "$tmpdir/$asset" || die "could not download $asset"
 size=$(wc -c < "$tmpdir/$asset")
-if [ "$size" -eq 0 ] || [ "$size" -ge 358400 ]; then die "invalid executable size for $asset"; fi
+if [ "$size" -eq 0 ] || [ "$size" -ge "$most" ]; then die "invalid executable size for $asset"; fi
 fetch --max-filesize 65536 "$base/SHA256SUMS" -o "$tmpdir/SHA256SUMS" || die "could not download SHA256SUMS"
 expected=$(awk -v a="$asset" '$2 == a { print tolower($1) }' "$tmpdir/SHA256SUMS")
 case "$expected" in ""|*[!0-9a-f]*) die "no valid checksum for $asset" ;; esac

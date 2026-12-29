@@ -39,10 +39,11 @@
         if ($LASTEXITCODE) { throw 'Could not download SHA256SUMS' }
         $records = @($lines | Where-Object { $_ -cmatch "^[a-fA-F0-9]{64}\s+$([regex]::Escape($asset))$" })
         if ($records.Count -ne 1) { throw "No unique checksum for $asset" }
-        & $curl @flags --max-filesize 307199 -o $file "$base/$asset"
+        $most = 358400
+        & $curl @flags --max-filesize ($most - 1) -o $file "$base/$asset"
         if ($LASTEXITCODE) { throw "Could not download $asset" }
         $size = (Get-Item -LiteralPath $file).Length
-        if (!$size -or $size -ge 358400) { throw "Invalid executable size for $asset" }
+        if (!$size -or $size -ge $most) { throw "Invalid executable size for $asset" }
         if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $records[0].Substring(0,64)) {
             throw "Checksum mismatch for $asset"
         }

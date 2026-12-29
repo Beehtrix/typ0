@@ -33,7 +33,7 @@ def read_assets(folder):
     for target in targets:
         asset = f"{name}-{target}"
         path = folder / asset
-        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size < 307_200:
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size < 358_400:
             raise SystemExit(f"Expected a regular release asset of less than 350 KiB: {asset}")
         data[target] = path.read_bytes()
         hashes[target] = hashlib.sha256(data[target]).hexdigest()
