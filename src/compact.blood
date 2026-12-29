@@ -5,6 +5,8 @@ priv const UNKNOWN_CONTEXT: u64 = 128_000
 /// Every step pays for the whole conversation again, and models lose track of a very long one, so more of a window is not used.
 priv const LONG_CONTEXT: u64 = 250_000
 priv const KEEP_TOKENS: u64 = 50_000
+/// Of the thoughts of one message that stays. The summary holds the rest; whole ones can be longer than all that should stay.
+priv const THOUGHT_BYTES: u64 = 8_000
 /// Of what the user wrote before, word for word.
 priv const USER_TOKENS: u64 = 10_000
 priv const MSG_COST: u64 = 4
@@ -130,7 +132,7 @@ pub fn apply(move msgs: Vec<app.types.Msg>, summary: str, context: u64) -> Vec<a
     let from = total
     let cost: u64 = 0
     while from > base {
-        cost += msg_cost(msgs[from - 1])
+        cost += msg_cost(msgs[from - 1]).saturating_sub(text_tokens(msgs[from - 1].reasoning.len().saturating_sub(THOUGHT_BYTES)))
         if cost > keep { break }
         from -= 1
     }
@@ -146,7 +148,10 @@ pub fn apply(move msgs: Vec<app.types.Msg>, summary: str, context: u64) -> Vec<a
             out.push(app.types.Msg { role: .User, text: std.mem.take(mut note) })
         }
         if idx < base || idx >= from || own[idx] {
-            if idx >= from && m.role == .Tool && m.text.len() > TOOL_SIDE * 2 {
+            if idx >= from && m.reasoning.len() > THOUGHT_BYTES {
+                let thoughts = m.reasoning[m.reasoning.floor_char_boundary(m.reasoning.len() - THOUGHT_BYTES)..].clone()
+                out.push(app.types.Msg { reasoning: thoughts, ..m })
+            } else if idx >= from && m.role == .Tool && m.text.len() > TOOL_SIDE * 2 {
                 let cut = cut_tool(m.text, TOOL_SIDE)
                 out.push(app.types.Msg { text: cut, ..m })
             } else if idx >= base && idx < from {
