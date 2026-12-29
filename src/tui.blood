@@ -14,6 +14,7 @@ priv const FILE_CAP: u64 = 200_000
 priv const WALK_MS: u64 = 8
 priv const REFRESH_MS: u64 = 100
 priv const FUZZY_CAP: u64 = 20
+priv const WHOLE_OUTPUTS: u64 = 40
 priv const HINT_TEXT: str = "interactive mode needs a terminal; use `ask` for a single request"
 
 /// Changes since the last commit, also staged ones, and files that git does not know yet.
@@ -2716,6 +2717,13 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
                 ui.spinner_word = "Running"
                 ui.turn_results.push(r.clone())
                 ui.step_results.push(r)
+                // A turn of hours does not hold every output twice; the details show the end of the older ones.
+                let n = ui.turn_results.len()
+                if n > WHOLE_OUTPUTS {
+                    let old = std.mem.take(mut ui.turn_results[n - 1 - WHOLE_OUTPUTS].output)
+                    let from = old.floor_char_boundary(old.len().saturating_sub(1000))
+                    ui.turn_results[n - 1 - WHOLE_OUTPUTS].output = old[from..].clone()
+                }
                 if ui.under is .Some(_) && !ui.has_approval { app_fill_detail(mut ui) }
                 ui.paint_dirty = true
             }
@@ -2783,7 +2791,6 @@ priv fn app_turn_end(mut ui: App, now: u64) needs { app.sys.C, std.sys.Fs, std.s
     app_tell(mut ui)
     let elapsed = app_now_sub(now, ui.turn_started_ms)
     let used = ui.a.ended
-    ui.last_results = ui.turn_results.clone()
     let summing = std.mem.replace(mut ui.summing, false)
     if !ui.fail_text.is_empty() {
         let waiting = !ui.queued.is_empty()
@@ -2828,7 +2835,7 @@ priv fn app_turn_end(mut ui: App, now: u64) needs { app.sys.C, std.sys.Fs, std.s
         app_notice_block(mut ui, app.agent.UNSAVED, true)
     }
     ui.draft_due = std.u64.saturating_add(now, DRAFT_MS)
-    ui.turn_results.clear()
+    ui.last_results = std.mem.take(mut ui.turn_results)
     ui.cancel_requested = false
     ui.spinner_word = "Working"
     ui.turn_started_ms = now

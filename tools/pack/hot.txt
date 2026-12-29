@@ -30,7 +30,7 @@ _sys_proc_shutdown
 _sys_term_exit
 _take
 _term_cook
-_text_room
+_join_in
 _typ0_clone
 _typ0_make_texts
 _typ0_push_text

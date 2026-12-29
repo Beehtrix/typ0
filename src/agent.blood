@@ -54,7 +54,7 @@ const SEEN_CALLS: u64 = 64
 /// Some servers send comments while a model thinks, for ever when it has died. The longest thinkers need several minutes.
 const MUTE_MS: u64 = 1_200_000
 const SMALLER: str = "Your last reply reached the output limit inside a tool call, so nothing of it ran. Send the call again in smaller parts: write a file in several steps."
-const THOUGHT: str = "Your reply was cut off at the output limit while you were still thinking, so nothing was done. Do not think it all through again: take the best you have so far and go on with a tool call now. Work out what is open in small steps, with code that you run and notes in a temporary file."
+const THOUGHT: str = "Your reply was cut off at the output limit while you were still thinking, so nothing was done. Do not think it all through again: take the best you have so far, make a tool call now, and work out the rest in small steps with code that you run."
 const NOT_EMPTY: str = "Your last reply was empty. Go on with the task, or answer if it is done."
 /// Around each token of a reply come some hundred bytes of JSON, so a long one takes far more than its text.
 const MAX_REPLY: u64 = 256 << 20
@@ -1286,7 +1286,7 @@ priv fn agent_note_stale(mut a: Agent) needs { app.sys.C } {
     } else if a.stale % STALE_NOTE == 0 {
         let at = a.msgs.len() - 1
         let text = std.mem.take(mut a.msgs[at].text)
-        text.push("\n\nNote: your last ${a.stale} steps only repeated earlier calls and got the same results. Repeating them brings nothing new. Try another way; if you wait for something, wait for it in one command; if the work is done, answer.")
+        text.push("\n\nNote: your last ${a.stale} steps only repeated earlier calls, with the same results. Try another way, wait in one command if you wait for something, or answer if the work is done.")
         a.msgs[at].text = text
     }
 }
@@ -2000,7 +2000,7 @@ needs { std.sys.Fs, std.sys.Env } {
 priv fn agent_begin_bash(mut a: Agent, call: app.types.ToolCall, slot: u64, parallel: bool) -> Result<ProcJob, app.types.ToolResult> needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let parsed = app.shell.parse(call.args)
     let .Some(spec) = parsed else {
-        return .Err(agent_failed(.Run, if app.json.is_object(call.args) { "bash needs a command" } else { "The arguments were not valid JSON, so nothing ran. Send the call again, with quotes and backslashes in the command escaped." }, "Invalid command"))
+        return .Err(agent_failed(.Run, if app.json.is_object(call.args) { "bash needs a command" } else { "The arguments were not valid JSON, so nothing ran. Send them again, with quotes and backslashes escaped." }, "Invalid command"))
     }
     let timeout = if spec.timeout_ms == 0 { DEFAULT_BASH_TIMEOUT_MS } else { spec.timeout_ms }
     let p = agent_place(mut a, call)
@@ -2237,7 +2237,7 @@ priv fn agent_warn_of_limit(mut a: Agent) {
     a.warned = true
     let at = a.msgs.len() - 1
     let text = std.mem.take(mut a.msgs[at].text)
-    text.push("\n\nNote: four fifths of what this task may use are gone. Finish what is asked for with what you have now, then answer.")
+    text.push("\n\nNote: four fifths of what this task may use are gone. Finish with what you have now, then answer.")
     a.msgs[at].text = text
 }
 

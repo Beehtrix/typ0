@@ -9,6 +9,9 @@
 #endif
 #endif
 
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#endif
 #include "sys.h"
 #include "mcp.h"
 #include <errno.h>
@@ -296,6 +299,12 @@ uint32_t sys_wait(int32_t timeout_ms) {
 #endif
         if (atomic_load_explicit(&g_pending, memory_order_relaxed)) wait_ms = 0;
 
+#ifdef __APPLE__
+        // malloc keeps what is freed. After some work, a long wait is the time to give it back.
+        static int worked;
+        if (wait_ms >= 0 && wait_ms < 1000) worked = 1;
+        else if (worked) worked = 0, malloc_zone_pressure_relief(0, 0);
+#endif
         int net = children || g_out_full ? -2 : sys_net_poll(p, wait_ms);
         int r = net == -2 ? poll(p, (nfds_t)(CHILD + children + g_out_full), wait_ms) : net;
         int failed = r < 0 && errno != EINTR;

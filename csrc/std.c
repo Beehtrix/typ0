@@ -100,6 +100,10 @@ static u8 *take(u64 *count, u64 item) {
     u64 *block;
     if (k == CLASSES) {
 #ifndef _WIN32
+        if (is_mapped(bytes)) {
+            bytes = (bytes + 16383) & ~16383ull;  // whole pages: they are paid for anyway
+            if (item) *count = (bytes - GUARD) / item;
+        }
         block = is_mapped(bytes) ? map(bytes) : malloc(bytes);
 #else
         block = malloc(bytes);
@@ -204,19 +208,19 @@ STD(void, vec_free, "rt.buf_free_sized", void *at, u64 cap, u64 item) { give(at,
 // tools/shrink.blood removes those tests and stops the build when something still makes such a text.
 enum : u64 { BORROWED = 0xB000000000000000, NONE = 0xC000000000000000 };  // NONE: a str that is not there
 
-static u64 text_room(u64 len) { return len > 4096 ? doubled(len) : len; }
-
-// A new str from two pieces.
-static void join(Buf *out, const u8 *a, u64 n, const u8 *b, u64 m) {
+// A new str from two pieces, with room for `cap` bytes.
+static void join_in(u64 cap, Buf *out, const u8 *a, u64 n, const u8 *b, u64 m) {
     Buf s = {0, n + m, 0};
     if (s.len) {
-        s.cap = text_room(s.len);
+        s.cap = cap;
         s.at = take(&s.cap, 1);
         memcpy(s.at, a, n);
         memcpy(s.at + n, b, m);
     }
     *out = s;
 }
+// Most long texts stay as they are, so only one that grows gets room for more.
+static void join(Buf *out, const u8 *a, u64 n, const u8 *b, u64 m) { join_in(n + m, out, a, n, b, m); }
 
 typedef struct { const u8 *at; u64 len; } Text;
 
@@ -241,7 +245,7 @@ STD(void, str_free, "rt.str_free_val", void *at, u64 cap) {
 STD(void, str_with_room, "rt.str_with_capacity", Buf *out, u64 cap) {
     *out = (Buf){0, 0, 0};
     if (!cap) return;
-    out->cap = text_room(cap);
+    out->cap = cap;
     out->at = take(&out->cap, 1);
 }
 
@@ -260,7 +264,8 @@ STD(void, str_push_slow, "rt.str_push_slow_place", Buf *out, LENT Buf *s, LENT c
     Text old = text_of(s);
     u8 *at = s->at;
     if (n >> 47) TRAP();
-    join(out, old.at, old.len, more, n);
+    u64 len = old.len + n;
+    join_in(len > 4096 ? doubled(len) : len, out, old.at, old.len, more, n);
     if ((int64_t)cap > 0) give(at, cap);
 }
 

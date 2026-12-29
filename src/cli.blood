@@ -105,7 +105,7 @@ pub fn help_text() -> str { HELP.replace("usage:", "usage: ${app.NAME} ...") }
 priv const NAMES: [str; 42] = [
     "-h", "--help", "-v", "-V", "--version", "--full-access", "-c", "--continue", "-y", "--yes", "--json-stream", "--no-save", "--json", "--isolated", "--smallest", "--draft",
     "--prove", "-r", "--resume", "-m", "--model", "-e", "--effort", "--mode", "-i", "--image", "--hook", "--base", "--url", "--name",
-    "--schema", "--max-steps", "--max-cost", "--max-time", "--check", "--retries", "-j", "--jobs", "-n", "--timeout", "--replay", "--",
+    "--schema", "--max-steps", "--max-cost", "--max-time", "--check", "--retries", "-n", "-j", "--jobs", "--timeout", "--replay", "--",
 ]
 /// From here on an option takes a value; for --resume it may be missing.
 priv const RESUME: u64 = 17
@@ -158,7 +158,9 @@ pub fn parse(argv: Vec<str>) -> Args {
             by = who
             only = name.clone()
         } else if who != ' ' && who != 'b' && who != by { return bad("$only and $name belong to different commands") }
-        let why = set(mut a, name, value, given)
+        // The long name comes right after its short ones.
+        while NAMES[at].len() == 2 { at += 1 }
+        let why = set(mut a, NAMES[at], value, given)
         if !why.is_empty() { return bad("$name $why") }
     }
     if command == "help" { return Args { action: .Help } }
@@ -167,13 +169,11 @@ pub fn parse(argv: Vec<str>) -> Args {
     if a.prove && !a.race { return bad("--prove only works with race") }
     a.action = if command == "ask" { .Ask } else if command == "each" || a.race { .Fleet } else if command == "commit" { .Commit } else if command == "pr" { .Pr } else if command == "login" { .Login }
         else if command == "models" { .Models } else if command == "sessions" { .Sessions } else if command == "acp" { .Acp } else if command == "upgrade" { .Upgrade } else if command == "doctor" { .Doctor } else { .Tui }
-    if by == 'k' && !(a.action is .Ask) { return bad("$only only works with ask") }
-    if by == 'f' && !(a.action is .Fleet) { return bad("$only only works with each and race") }
+    let place = if by == 'k' && !(a.action is .Ask) { "ask" } else if by == 'f' && !(a.action is .Fleet) { "each and race" }
+        else if by == 'c' && !(a.action is .Commit) { "commit" } else if by == 'p' && !(a.action is .Pr) { "pr" } else if by == 'l' && !(a.action is .Login) { "login" }
+        else if by == 'b' && !(a.action is .Ask) && !(a.action is .Fleet) && !(a.action is .Doctor && a.json) { "ask, each and race" } else { "" }
+    if !place.is_empty() { return bad("$only only works with $place") }
     if by == 'f' && !a.into.is_empty() && !a.prove { return bad("--replay needs --prove") }
-    if by == 'c' && !(a.action is .Commit) { return bad("--hook only works with commit") }
-    if by == 'p' && !(a.action is .Pr) { return bad("$only only works with pr") }
-    if by == 'l' && !(a.action is .Login) { return bad("$only only works with login") }
-    if by == 'b' && !(a.action is .Ask) && !(a.action is .Fleet) && !(a.action is .Doctor && a.json) { return bad("$only only works with ask, each and race") }
     if a.action is .Fleet && (a.pick || !a.resume.is_empty() || !a.images.is_empty()) { return bad("$command knows neither --resume nor --image; -c goes on with a run") }
     if a.action is .Ask {
         if a.pick { return bad("--resume needs a session id or \"last\" here") }
@@ -198,11 +198,11 @@ pub fn parse(argv: Vec<str>) -> Args {
 /// Takes an option in; the answer says what is wrong with its value, or "".
 priv fn set(mut a: Args, name: str, value: str, given: bool) -> str {
     if name == "--full-access" { a.mode = .Some(.Full) }
-    else if name == "-c" || name == "--continue" { a.last = true }
+    else if name == "--continue" { a.last = true }
     else if name == "--json" { a.json = true }
     else if name == "--json-stream" { a.stream = true }
     else if name == "--no-save" { a.save = false }
-    else if name == "-y" || name == "--yes" { a.yes = true }
+    else if name == "--yes" { a.yes = true }
     else if name == "--isolated" { a.isolated = true }
     else if name == "--smallest" { a.smallest = true }
     else if name == "--prove" { a.prove = true }
@@ -211,16 +211,16 @@ priv fn set(mut a: Args, name: str, value: str, given: bool) -> str {
         a.into = value.clone()
     }
     else if name == "--check" { a.check = value.clone() }
-    else if name == "-m" || name == "--model" { a.model = value.clone() }
+    else if name == "--model" { a.model = value.clone() }
     else if name == "--schema" { a.schema = value.clone() }
-    else if name == "-i" || name == "--image" { a.images.push(value.clone()) }
+    else if name == "--image" { a.images.push(value.clone()) }
     else if name == "--hook" || name == "--base" { a.into = value.clone() }
     else if name == "--draft" { a.draft = true }
     else if name == "--url" { a.url = value.clone() }
     else if name == "--name" { a.name = value.clone() }
-    else if name == "-r" || name == "--resume" {
+    else if name == "--resume" {
         if value == "last" { a.last = true } else if given { a.resume = value.clone() } else { a.pick = true }
-    } else if name == "-e" || name == "--effort" {
+    } else if name == "--effort" {
         if value != "low" && value != "medium" && value != "high" && value != "max" { return "must be low, medium, high or max, not $value" }
         a.effort = value.clone()
     } else if name == "--mode" {
@@ -229,7 +229,7 @@ priv fn set(mut a: Args, name: str, value: str, given: bool) -> str {
     } else if name == "--max-steps" {
         a.max_steps = std.text.parse_u64(value) ?? 0
         if a.max_steps == 0 { return "needs a number of steps, not $value" }
-    } else if name == "-j" || name == "--jobs" || name == "-n" {
+    } else if name == "--jobs" {
         a.jobs = std.text.parse_u64(value) ?? 0
         if a.jobs == 0 { return "needs a number, not $value" }
     } else if name == "--retries" {
