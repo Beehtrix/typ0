@@ -251,15 +251,16 @@ priv fn trim_bounds(mut o: Output) {
     for i in 0..hv.len() {
         if hv[i] == '\n' { keep = i + 1; has_nl = true }
     }
-    if has_nl { o.head.truncate(keep) } else { o.head.clear() }
+    // One long line has no better place to cut.
+    if has_nl && keep * 2 > hv.len() { o.head.truncate(keep) }
     if !o.tail_boundary {
         let tv = o.tail.view_of()
         let cut: u64 = 0
         let found = false
-        for i in 0..tv.len() {
+        for i in 0..std.num.min(tv.len() / 2, 4096) {
             if tv[i] == '\n' { cut = i + 1; found = true; break }
         }
-        if found { o.tail.consume(cut) } else { o.tail.clear() }
+        if found { o.tail.consume(cut) }
     }
     o.dropped = o.total - o.head.len() - o.tail.len()
 }
@@ -328,7 +329,7 @@ pub fn shorten(mut r: app.types.ToolResult, command: str, session: str, name: st
     out.push(r.output[0..from])
     if !out.ends_with("\n") { out.push("\n") }
     out.push("[... ${to - from} bytes left out")
-    if path.len() > 0 { out.push("; the whole output is in $path, grep or read it there") }
+    if path.len() > 0 { out.push("; ${if r.output.contains(" bytes left out …]") { "more of the output, but not all," } else { "the whole output" }} is in $path, grep or read it there") }
     out.push("]\n")
     out.push(r.output[to..])
     r.output = out

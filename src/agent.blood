@@ -47,10 +47,12 @@ const MAX_THINKING: u64 = 3
 const SAME_FAILURES: u64 = 3
 /// Steps in a row that brought nothing new: after so many the model hears about it, and after so many the turn ends.
 const STALE_NOTE: u64 = 5
-const STALE_END: u64 = 20
+const STALE_END: u64 = 30
 /// A step that took longer was waiting for something, which may well look the same each time.
 const STALE_MS: u64 = 5_000
 const SEEN_CALLS: u64 = 64
+/// Some servers send comments while a model thinks, for ever when it has died. The longest thinkers need several minutes.
+const MUTE_MS: u64 = 1_200_000
 const SMALLER: str = "Your last reply reached the output limit inside a tool call, so nothing of it ran. Send the call again in smaller parts: write a file in several steps."
 const THOUGHT: str = "Your reply was cut off at the output limit while you were still thinking, so nothing was done. Do not think it all through again: take the best you have so far and go on with a tool call now. Work out what is open in small steps, with code that you run and notes in a temporary file."
 const NOT_EMPTY: str = "Your last reply was empty. Go on with the task, or answer if it is done."
@@ -263,6 +265,8 @@ pub struct Agent {
     /// It has heard that a limit is near.
     warned: bool = false
     tools_ms: u64 = 0
+    /// When the last event of a reply came, or its request went out.
+    heard_ms: u64 = 0
     /// Why the turn has to end after this step.
     stuck: str = ""
     pending_fail: str = ""
@@ -738,11 +742,11 @@ priv fn agent_begin_job(mut a: Agent, job: Job, after: AfterCompact) needs { app
         a.step += 1
         a.cut = false
         a.cuts = 0
-        a.thinking = 0
         a.nudge = ""
         a.len_compacted = false
     }
     a.tries = 0
+    a.thinking = 0
     a.bad_replies = 0
     a.has_retry = false
     a.refused = 0
@@ -783,6 +787,7 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
         a.sent_model = a.cfg.model.clone()
     }
     a.last_req_ms = now
+    a.heard_ms = now
     let route = app.providers.route(a.cfg, a.cfg.model)
     if route.base != a.route.base || route.model != a.route.model {
         a.bare = false
@@ -822,7 +827,7 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
         model: a.route.model.clone(),
         // Twice nothing but thoughts: less of them is the only way on.
         max_output: if route_max { GLM_OUTPUT } else { 0 },
-        effort: if a.thinking > 1 && !a.cfg.effort.is_empty() { "low" } else { a.cfg.effort.clone() },
+        effort: if a.thinking > (if job == .Compact { 0 } else { 1 }) && !a.cfg.effort.is_empty() { "low" } else { a.cfg.effort.clone() },
         tools: tools,
         dialect: a.route.dialect(a.bare),
         responses: a.route.responses,
@@ -1241,27 +1246,30 @@ priv fn agent_note_failure(mut a: Agent, call: app.types.ToolCall, mut r: app.ty
     }
 }
 
-/// Hashes `s`; with `loose`, all numbers are the same.
+/// Hashes `s`. The numbers in it that `known` has as well are all the same: a counter in a command, and what it prints of it.
 @overflow(wrap)
-priv fn agent_hash(seed: u64, s: str, loose: bool) -> u64 {
+priv fn agent_hash(seed: u64, s: str, known: str) -> u64 {
     let h = seed
-    let digit = false
-    for i in 0..s.len() {
-        let b = s.byte(i)
-        let d = loose && b >= '0' && b <= '9'
-        if d && digit { continue }
-        digit = d
-        h = (h ^ (if d { '0' } else { b }).to_u64()) * 1099511628211
+    let i: u64 = 0
+    while i < s.len() {
+        let from = i
+        while i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+        if i > from && known.contains(s[from..i]) {
+            h = (h ^ 48) * 1099511628211
+            continue
+        }
+        if i == from { i += 1 }
+        for k in from..i { h = (h ^ s.byte(k).to_u64()) * 1099511628211 }
     }
     (h ^ 0xff) * 1099511628211
 }
 
 /// Whether the call and its answer were there before. Counters and times in a command do not make it a new one.
 priv fn agent_note_seen(mut a: Agent, call: app.types.ToolCall, r: app.types.ToolResult) {
-    // The model looks at a picture again when it is no longer sent along.
-    if r.media.len() > 0 { a.fresh = true; return }
-    let loose = call.name == "bash"
-    let h = agent_hash(agent_hash(agent_hash(14695981039346656037, call.name, false), call.args, loose), r.output, loose)
+    // The model looks at a picture again when it is no longer sent along, and at a job until it is done.
+    if r.media.len() > 0 || call.name == "job" { a.fresh = true; return }
+    let known = if call.name == "bash" { call.args.clone() } else { "" }
+    let h = agent_hash(agent_hash(agent_hash(14695981039346656037, call.name, ""), call.args, known), r.output, if r.output.len() > 4096 { "" } else { known })
     if a.seen_calls.contains(h) { return }
     a.fresh = true
     if a.seen_calls.len() >= SEEN_CALLS { let _ = a.seen_calls.remove(0) ?? 0 }
@@ -1380,6 +1388,7 @@ priv fn agent_cut_open(a: Agent) -> bool {
 
 priv fn agent_process_events(mut a: Agent, mut out: Vec<Event>) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     if a.decoded.len() == 0 { return true }
+    a.heard_ms = app.sys.C.now_ms()
     let chat = a.job == .Chat
     let evs = std.mem.take(mut a.decoded)
     for ev in move evs {
@@ -1512,6 +1521,8 @@ priv fn agent_complete_open_calls(mut a: Agent, mut out: Vec<Event>) needs { app
     }
     let n = a.calls.len()
     for i in 0..n {
+        // What reads after a change in the same step has to see the change.
+        if !a.calls[i].done && !agent_call_parallel(agent_call_of(a.calls[i])) { return }
         let ready = a.calls[i].complete && !a.calls[i].done && !a.calls[i].begun && !a.calls[i].declined
         if ready {
             let call = agent_call_of(a.calls[i])
@@ -1563,6 +1574,12 @@ priv fn agent_poll_net(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std
         if !a.has_retry {
             agent_fail_turn(mut a, mut out, "Network error".clone())
         }
+        return
+    }
+    if job != .Window && app.sys.C.now_ms().saturating_sub(a.heard_ms) > MUTE_MS {
+        a.stream_finish = ""
+        a.stream_fail = "The server only kept the connection open and sent no reply"
+        agent_reply_ended(mut a, mut out)
         return
     }
     let status = a.net.status()
@@ -1814,9 +1831,14 @@ priv fn agent_handle_status_error(mut a: Agent, mut out: Vec<Event>, status: i32
 
 priv fn agent_handle_compact_eof(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let summary = a.stream_text.to_str() ?? ""
-    if summary.trim_view().is_empty() {
-        agent_try_again(mut a, mut out, "The model sent no summary", true)
-        return
+    if summary.trim_view().is_empty() || a.stream_finish == "length" {
+        a.thinking += 1
+        if a.thinking < MAX_BAD {
+            agent_try_again(mut a, mut out, "The model sent no whole summary", false)
+            return
+        }
+        // Better a part, or none, than the end of the task.
+        summary.push("\n\n(This summary is not complete. The files show what is done.)")
     }
     let old = std.mem.take(mut a.msgs)
     a.msgs = app.compact.apply(move old, summary, a.context)
@@ -1978,7 +2000,7 @@ needs { std.sys.Fs, std.sys.Env } {
 priv fn agent_begin_bash(mut a: Agent, call: app.types.ToolCall, slot: u64, parallel: bool) -> Result<ProcJob, app.types.ToolResult> needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let parsed = app.shell.parse(call.args)
     let .Some(spec) = parsed else {
-        return .Err(agent_failed(.Run, "bash needs a command", "Invalid command"))
+        return .Err(agent_failed(.Run, if app.json.is_object(call.args) { "bash needs a command" } else { "The arguments were not valid JSON, so nothing ran. Send the call again, with quotes and backslashes in the command escaped." }, "Invalid command"))
     }
     let timeout = if spec.timeout_ms == 0 { DEFAULT_BASH_TIMEOUT_MS } else { spec.timeout_ms }
     let p = agent_place(mut a, call)

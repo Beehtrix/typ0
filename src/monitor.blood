@@ -216,9 +216,12 @@ pub fn Jobs.poll(mut j: Jobs) -> Vec<str> needs { app.sys.C, std.sys.Fs } {
         if code != -1 {
             let out: str = tagged(j.jobs[k].id, j.jobs[k].name, " exited with code ")
             out.push_u64(code.to_u64())
+            let total = j.jobs[k].total
+            // Nobody can read it later.
+            if code == 0 && total > j.jobs[k].read_at { out.push("\n${output_text(j.jobs[k], std.num.max(j.jobs[k].read_at, total.saturating_sub(4096)), total).trim_end()}") }
             if code != 0 {
                 out.push("\n")
-                let output = output_text(j.jobs[k], 0, j.jobs[k].total)
+                let output = output_text(j.jobs[k], 0, total)
                 out.push(output)
                 out.push(app.sandbox.note(j.jobs[k].kind, false, output, true, j.jobs[k].cwd))
             }

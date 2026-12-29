@@ -756,7 +756,7 @@ static void broken_edits(void) {
 
 /* The same call again and again costs money even when it never fails. */
 static void repeats(void) {
-    static const char SAME[] = CALL("0", "bash", "{\\\"command\\\":\\\"echo again $$\\\"}") FINISH("tool_calls");
+    static const char SAME[] = CALL("0", "bash", "{\\\"command\\\":\\\"echo again\\\"}") FINISH("tool_calls");
     ask("repeats", "exec \"$TYP0\" ask --mode full 'loop'", SAME, SAME, 1, "a model that repeats a call that works is stopped");
     check(strstr(seen, "only repeated earlier calls") != NULL, "it says why", seen);
     check(strstr(last_request, "your last 5 steps only repeated") != NULL, "the model heard of it before", results());

@@ -19,6 +19,8 @@ priv struct Task {
     took_ms: u64 = 0
     doing: str = ""
     ok: bool = true
+    /// Why it ended before it was done.
+    cut: str = ""
 }
 
 /// Owns every running subagent. A Vec of agents keeps the type finite when Agent holds a Pool.
@@ -55,6 +57,7 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
         let c = app.config.Config { model: model.clone(), mode: if t.write && cfg.mode == .Auto { .Auto } else { .Ask }, sandbox: if cfg.mode == .Full { .Off } else { cfg.sandbox }, ..cfg.clone() }
         let ag = app.agent.Agent.new(move c, cwd, "")
         ag.reached = true
+        ag.max_steps = MAX_STEPS
         let sys = common.clone()
         if !t.write {
             sys.push("You may only read files and run read-only commands; write, edit and other changes are declined.\n")
@@ -81,6 +84,7 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     for i in 0..p.tasks.len() {
         if p.tasks[i].state != .Running { continue }
         if p.tasks[i].deadline_ms > 0 && now >= p.tasks[i].deadline_ms {
+            p.tasks[i].cut = "Stopped after ${LIMIT_MS / 60_000} minutes"
             p.agents[i].cancel()
             finish_task(mut p, i, now)
             continue
@@ -95,12 +99,7 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
                 .StepEnd => {
                     if p.tasks[i].state != .Running { continue }
                     p.tasks[i].doing = ""
-                    if p.tasks[i].steps >= MAX_STEPS {
-                        p.agents[i].cancel()
-                        finish_task(mut p, i, now)
-                    } else {
-                        p.tasks[i].steps += 1
-                    }
+                    p.tasks[i].steps += 1
                 }
                 .NeedApproval(call) => {
                     if approval_choice(p.tasks[i].write, p.base_mode, p.cwd, call) == 0 {
@@ -109,7 +108,10 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env } {
                         p.agents[i].refuse("Not allowed: ${if p.tasks[i].write { "this needs the user's approval, which a subagent cannot ask for" } else { "this agent may only read" }}. Say in your report what is left to do.", "")
                     }
                 }
-                .Failed(_) => { p.tasks[i].ok = false }
+                .Failed(why) => {
+                    p.tasks[i].ok = false
+                    p.tasks[i].cut = why
+                }
                 .TurnEnd => finish_task(mut p, i, now),
                 _ => {}
             }
@@ -244,7 +246,7 @@ priv fn last_report(a: app.agent.Agent) -> str {
     let i = a.msgs.len()
     while i > 0 {
         i -= 1
-        if a.msgs[i].role == .Assistant && !a.msgs[i].text.is_empty() {
+        if a.msgs[i].role == .Assistant && !a.msgs[i].text.is_empty() && a.msgs[i].text != "Interrupted by the user" {
             return a.msgs[i].text.clone()
         }
     }
@@ -298,6 +300,7 @@ priv fn finish_all(mut p: Pool) -> Option<app.types.ToolResult> needs { app.sys.
         out.push_str(p.tasks[i].title)
         out.push_byte('\n')
         let body = last_report(p.agents[i])
+        if !p.tasks[i].cut.is_empty() { out.push_str("(It did not finish: ${p.tasks[i].cut}. What it said last:)\n") }
         if body.is_empty() {
             out.push_str("(no report)")
         } else if body.len() > REPORT_MAX {

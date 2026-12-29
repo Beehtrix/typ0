@@ -50,10 +50,10 @@ Keep it specific and compact, at most 2000 words. Call no tool. Reply with the s
 """
 }
 
-priv fn cut_tool(s: str) -> str {
-    if s.len() <= TOOL_SIDE * 2 { return s.clone() }
-    let head_end = s.floor_char_boundary(TOOL_SIDE)
-    let tail_start = s.len() - TOOL_SIDE
+priv fn cut_tool(s: str, side: u64) -> str {
+    if s.len() <= side * 2 { return s.clone() }
+    let head_end = s.floor_char_boundary(side)
+    let tail_start = s.len() - side
     while tail_start < s.len() && !s.is_char_boundary(tail_start) {
         tail_start += 1
     }
@@ -71,7 +71,7 @@ pub fn squeeze(mut msgs: Vec<app.types.Msg>, room: u64) {
         if size <= room { return }
         if msgs[i].role != .Tool { continue }
         let before = msg_cost(msgs[i])
-        let text = cut_tool(msgs[i].text)
+        let text = cut_tool(msgs[i].text, TOOL_SIDE)
         msgs[i].text = text
         size -= std.num.min(size, before - std.num.min(before, msg_cost(msgs[i])))
     }
@@ -91,20 +91,21 @@ priv fn users_own(msgs: Vec<app.types.Msg>, to: u64, room: u64) -> Vec<bool> {
         if first == to && is_users(msgs[i]) { first = i }
     }
     if first == to { return keep }
-    let cost = msg_cost(msgs[first])
-    if cost <= room { keep[first] = true } else { cost = 0 }
+    keep[first] = true
+    let cost = std.num.min(msg_cost(msgs[first]), room / 4 * 3)
     let i = to
     while i > first + 1 {
         i -= 1
         if !is_users(msgs[i]) { continue }
-        cost += msg_cost(msgs[i])
-        if cost > room { break }
+        let next = cost + msg_cost(msgs[i])
+        if next > room { continue }
+        cost = next
         keep[i] = true
     }
     keep
 }
 
-priv fn is_users(m: app.types.Msg) -> bool { m.role == .User && !m.text.starts_with("The earlier conversation was compacted.") }
+priv fn is_users(m: app.types.Msg) -> bool { m.role == .User && !m.text.starts_with("The earlier conversation was compacted.") && !app.session.is_note(m.text) }
 
 /// The conversation after a summary: system message, the user's own words, summary, and the latest messages that still fit.
 /// Never separates a tool result from its call.
@@ -124,7 +125,8 @@ pub fn apply(move msgs: Vec<app.types.Msg>, summary: str, context: u64) -> Vec<a
     }
     // The results of a step stay with their calls, which come right before them.
     while from < total && from > base && msgs[from].role == .Tool { from -= 1 }
-    let own = users_own(msgs, from, std.num.min(USER_TOKENS, keep / 2))
+    let room = std.num.min(USER_TOKENS, keep / 2)
+    let own = users_own(msgs, from, room)
     let out: Vec<app.types.Msg> = Vec.with_capacity(total - from + 4)
     let note = std.text.concat(SUMMARY_NOTE, summary)
     let idx: u64 = 0
@@ -134,7 +136,11 @@ pub fn apply(move msgs: Vec<app.types.Msg>, summary: str, context: u64) -> Vec<a
         }
         if idx < base || idx >= from || own[idx] {
             if idx >= from && m.role == .Tool && m.text.len() > TOOL_SIDE * 2 {
-                let cut = cut_tool(m.text)
+                let cut = cut_tool(m.text, TOOL_SIDE)
+                out.push(app.types.Msg { text: cut, ..m })
+            } else if idx >= base && idx < from {
+                // A very long task keeps its start and its end.
+                let cut = cut_tool(m.text, room * 27 / 20)
                 out.push(app.types.Msg { text: cut, ..m })
             } else {
                 out.push(m)
