@@ -31,10 +31,13 @@ pub fn parse(args: str) -> Option<Spec> {
             has_cmd = true
             let .Some(v) = app.json.string_span(bytes, f.val_start, f.val_end) else { return .None }
             cmd = v
-        } else if !has_timeout && app.json.key_is(bytes, f.key_start, f.key_end, "timeout_ms") {
-            has_timeout = true
-            if f.val_start < f.val_end && bytes[f.val_start] >= '0' && bytes[f.val_start] <= '9' {
-                timeout = app.json.number_span(bytes, f.val_start, f.val_end)
+        } else if !has_timeout && args[f.key_start..f.key_end].contains("timeout_ms") {
+            // GLM can leave some of its own marks in the key, and many models put the number in quotes.
+            let quoted: u64 = if f.val_end > f.val_start + 2 && bytes[f.val_start] == '"' { 1 } else { 0 }
+            let from = f.val_start + quoted
+            if from < f.val_end && bytes[from] >= '0' && bytes[from] <= '9' {
+                has_timeout = true
+                timeout = app.json.number_span(bytes, from, f.val_end - quoted)
             }
         }
     }

@@ -4,7 +4,7 @@ namespace app.compact
 priv const UNKNOWN_CONTEXT: u64 = 128_000
 /// Every step pays for the whole conversation again, and models lose track of a very long one, so more of a window is not used.
 priv const LONG_CONTEXT: u64 = 250_000
-priv const KEEP_TOKENS: u64 = 30_000
+priv const KEEP_TOKENS: u64 = 50_000
 /// Of what the user wrote before, word for word.
 priv const USER_TOKENS: u64 = 10_000
 priv const MSG_COST: u64 = 4

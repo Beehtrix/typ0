@@ -260,6 +260,8 @@ pub struct Agent {
     seen_calls: Vec<u64> = []
     fresh: bool = false
     stale: u64 = 0
+    /// It has heard that a limit is near.
+    warned: bool = false
     tools_ms: u64 = 0
     /// Why the turn has to end after this step.
     stuck: str = ""
@@ -599,6 +601,7 @@ priv fn agent_prepare_turn(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.
     a.fails.clear()
     a.seen_calls.clear()
     a.stale = 0
+    a.warned = false
     a.stuck = ""
 }
 
@@ -2204,9 +2207,22 @@ priv fn agent_stop_at_limit(mut a: Agent, mut out: Vec<Event>) -> bool needs { a
     true
 }
 
+/// Near a limit the model hears of it once, while it can still finish what it has.
+priv fn agent_warn_of_limit(mut a: Agent) {
+    if a.warned || a.msgs.is_empty() { return }
+    let steps = a.max_steps > 10 && a.step >= a.max_steps / 5 * 4
+    if !steps && (a.max_cost == 0 || a.used.cost < a.max_cost / 5 * 4) { return }
+    a.warned = true
+    let at = a.msgs.len() - 1
+    let text = std.mem.take(mut a.msgs[at].text)
+    text.push("\n\nNote: four fifths of what this task may use are gone. Finish what is asked for with what you have now, then answer.")
+    a.msgs[at].text = text
+}
+
 priv fn agent_finish_tool_step(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     agent_append_tool_results(mut a)
     agent_note_stale(mut a)
+    agent_warn_of_limit(mut a)
     agent_flush_job_notes(mut a)
     agent_save_new(mut a)
     out.push(.StepEnd)
