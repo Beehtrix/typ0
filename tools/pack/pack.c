@@ -174,7 +174,8 @@ static void pack_macos(const char *in, const char *out, const char *cuts) {
     /* The blocks, in the order that macos.h gives. */
     static block b[MAX_BLOCKS];
     int nb = 0;
-    uint32_t code_end = p.stubs.at + p.stubs.size, shared = code_end & ~(PAGE - 1u), constants_end = h.writable, at = 0, group = 0;
+    /* From the page of the stubs on: the first screen needs them, and they can begin one page before the code ends. */
+    uint32_t code_end = p.stubs.at + p.stubs.size, shared = p.stubs.at & ~(PAGE - 1u), constants_end = h.writable, at = 0, group = 0;
     filter_arm64(image, 0, code_end);
     while (!image[constants_end - 1]) constants_end--;
     /* Texts pack better without the other constants, as each block has tables of its own. */
