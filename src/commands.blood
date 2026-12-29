@@ -29,17 +29,10 @@ pub fn parse(line: str) -> Option<(Command, str)> {
         return .None
     }
     let rest: str = line[end..].trim()
-    let code: u64 = PARSE_NAMES.len()
-    let code = code
-    for i in 0..PARSE_NAMES.len() {
-        if word == PARSE_NAMES[i] { code = i }
-    }
-    if code == PARSE_NAMES.len() {
-        if word == "continue" { code = 3 }
-        else if word == "models" { code = 4 }
-        else if word == "connect" { code = 10 }
-        else if word == "exit" || word == "q" { code = 20 }
-    }
+    let name = if word == "continue" { "/resume" } else if word == "models" { "/model" } else if word == "connect" { "/login" }
+        else if word == "exit" || word == "q" { "/quit" } else { line[0..end].clone() }
+    let code: u64 = 0
+    while code < CMD_NAMES.len() && CMD_NAMES[code] != name { code += 1 }
     let cmd: Command = match code {
         0 => .Help,
         1 => .Clear,
@@ -48,39 +41,33 @@ pub fn parse(line: str) -> Option<(Command, str)> {
         4 => .Model,
         5 => .Effort,
         6 => .Mode,
-        7 => .Undo,
-        8 => .Copy,
-        9 => .Compact,
-        10 => .Login,
-        11 => .Logout,
-        12 => .Status,
-        13 => .Diff,
-        14 => .Init,
-        15 => .Version,
-        16 => .Theme,
-        17 => .Credits,
-        18 => .Type,
-        19 => .Fork,
-        20 => .Quit,
-        21 => .Monitor,
-        22 => .Rename,
-        23 => .Export,
-        24 => .Redo,
-        25 => .Remember,
-        26 => .Sandbox,
-        27 => .Race,
-        28 => .Doctor,
-        29 => .Check,
+        7 => .Sandbox,
+        8 => .Undo,
+        9 => .Redo,
+        10 => .Diff,
+        11 => .Copy,
+        12 => .Compact,
+        13 => .Fork,
+        14 => .Rename,
+        15 => .Export,
+        16 => .Init,
+        17 => .Remember,
+        18 => .Race,
+        19 => .Check,
+        20 => .Monitor,
+        21 => .Login,
+        22 => .Logout,
+        23 => .Credits,
+        24 => .Theme,
+        25 => .Status,
+        26 => .Doctor,
+        27 => .Type,
+        28 => .Version,
+        29 => .Quit,
         _ => .Unknown(word.to_owned()),
     }
     .Some((cmd, rest))
 }
-
-const PARSE_NAMES: [str; 30] = [
-    "help", "clear", "new", "resume", "model", "effort", "mode",
-    "undo", "copy", "compact", "login", "logout", "status", "diff",
-    "init", "version", "theme", "credits", "type", "fork", "quit", "monitor", "rename", "export", "redo", "remember", "sandbox", "race", "doctor", "check",
-]
 
 /// Every command, for the menu: name with slash, description, category.
 priv const CMD_NAMES: [str; 30] = [

@@ -393,6 +393,8 @@ pub fn Agent.poll(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.
     if !a.fetch_jobs.is_empty() { agent_poll_fetches(mut a, mut out) }
     agent_poll_mcp(mut a, mut out)
     agent_poll_tasks(mut a, mut out)
+    // Those of subagents and of a fleet have nobody else.
+    if a.phase != .Idle && a.jobs.count() > 0 { let _ = a.poll_jobs() }
     agent_poll_wait(mut a, mut out)
     match a.phase {
         .Idle => {}
@@ -2082,6 +2084,7 @@ priv fn agent_poll_wait(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, st
     let args = a.calls[pos].args.clone()
     let r = app.types.ToolResult { ok: true, output: "", act: .Run, label: "Waited for a job" }
     if a.jobs.runs(app.json.num_at(args, "id") ?? 0) { r.output = a.jobs.call(args).output }
+    a.jobs.news = false
     for note in std.mem.take(mut a.job_notes) { r.output.push("${if r.output.is_empty() { "" } else { "\n" }}$note") }
     agent_record_result(mut a, pos, mut r, mut out)
 }

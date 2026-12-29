@@ -174,6 +174,7 @@ priv const PROGRAMS: [str; 18] = ["git", "python3", "python", "pip3", "uv", "nod
 @inline(never)
 priv fn push_programs(mut out: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Env } {
     let dirs = (std.sys.Env.var("PATH") ?? "").split(":")
+    if dirs[0].is_empty() { return }
     let missing = ""
     out.push_str("\n- Installed:")
     for name in PROGRAMS {
