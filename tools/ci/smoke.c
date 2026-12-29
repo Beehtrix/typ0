@@ -748,6 +748,16 @@ static void thinking(void) {
     check(strstr(last_request, "deep-thoughtdeep-thoughtdeep-thought\"") && !strstr(last_request, "deep-thoughtdeep-thoughtdeep-thoughtdeep-thought"), "after three more tries", last_request);
 }
 
+/* Some models end up saying the same few words up to the output limit, which costs more than the whole task. */
+static void loops(void) {
+    static char endless[1 << 18];
+    size_t at = 0;
+    while (at < sizeof endless - 300) at += (size_t)sprintf(endless + at, EVENT("{\"reasoning\":\"%s\"}", "}]}"), at ? " hmm: hmm: hmm: hmm: hmm: hmm: hmm: hmm: hmm: hmm:" : "A plan.");
+    strcpy(endless + at, FINISH("length"));
+    ask("loops", "exec \"$TYP0\" ask --model z-ai/some 'think'", endless, ANSWER, 0, "a reply that repeats itself is cut");
+    check(strstr(last_request, "A plan.") && !strstr(last_request, "hmm: hmm: hmm: hmm: hmm: hmm: hmm:"), "and is not sent back", last_request);
+}
+
 static void broken_edits(void) {
     ask("broken-edits", "echo a > f; exec \"$TYP0\" ask --mode full 'edit'",
         CALL("0", "edit", "{\\\"path\\\":\\\"f\\\",\\\"edits\\\":\\\"[{\\\\\\\"old_text\\\\\\\":\\\\\\\"a\\\\\\\"b\\\\\\\"}]\\\"}") FINISH("tool_calls"), ANSWER, 0, "a list of edits with broken JSON");
@@ -1495,7 +1505,7 @@ static const struct {
     {"hostile", hostile},
 #endif
     {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
-    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"messages", messages}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
+    {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"loops", loops}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"messages", messages}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
     {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
 };

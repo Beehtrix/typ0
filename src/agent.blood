@@ -60,7 +60,11 @@ const SEEN_CALLS: u64 = 64
 /// Some servers send comments while a model thinks, for ever when it has died. The longest thinkers need several minutes.
 const MUTE_MS: u64 = 1_200_000
 const SMALLER: str = "Your last reply reached the output limit inside a tool call, so nothing of it ran. Send the call again in smaller parts: write a file in several steps."
-const THOUGHT: str = "Your reply was cut off at the output limit while you were still thinking, so nothing was done. Do not think it all through again: take the best you have so far, make a tool call now, and work out the rest in small steps with code that you run."
+const THOUGHT: str = "Your reply was cut off while you were still thinking, so nothing was done. Do not think it all through again: take the best you have so far, make a tool call now, and work out the rest in small steps with code that you run."
+const REPEATED: str = "Your last reply was cut off, because it only repeated the same few words. Nothing of it counts. Go on with the task, or give your whole answer again."
+/// So many bytes at the end of a reply that are one short piece again and again: models get out of less by themselves, and never out of more.
+const LOOP: u64 = 4096
+const LOOK_EVERY: u64 = 16_384
 const NOT_EMPTY: str = "Your last reply was empty. Go on with the task, or answer if it is done."
 /// Around each token of a reply come some hundred bytes of JSON, so a long one takes far more than its text.
 const MAX_REPLY: u64 = 256 << 20
@@ -1670,6 +1674,7 @@ priv fn agent_poll_net(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std
                 agent_reply_ended(mut a, mut out)
                 return
             }
+            if a.received / LOOK_EVERY != (a.received - len) / LOOK_EVERY && agent_loops(mut a, mut out) { return }
         }
         return
     }
@@ -1679,6 +1684,39 @@ priv fn agent_poll_net(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std
         agent_close_net(mut a)
         agent_handle_status_error(mut a, mut out, status)
     }
+}
+
+/// Where the end of `b` starts to repeat itself for at least `most` bytes, or its length.
+priv fn agent_loop_from(b: [u8], most: u64) -> u64 {
+    let end = b.len()
+    if end < most { return end }
+    let p: u64 = 1
+    while p < 1024 && !std.bytes.eq(b[end - 32 - p..end - p], b[end - 32..]) { p += 1 }
+    let i = end
+    while i > p && b[i - 1] == b[i - 1 - p] { i -= 1 }
+    if end - i < most { return end }
+    while i > 0 && (b[i] & 0xc0) == 0x80 { i -= 1 }
+    i
+}
+
+/// Ends a reply that only repeats itself. It would go on up to the output limit, at full price, and be sent back with each later step.
+priv fn agent_loops(mut a: Agent, mut out: Vec<Event>) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    let from = agent_loop_from(a.stream_reason.view_of(), LOOP)
+    let thinks = from < a.stream_reason.len()
+    if !thinks && agent_loop_from(a.stream_text.view_of(), LOOP) == a.stream_text.len() && !a.calls.any({ c => agent_loop_from(c.args, 4 * LOOP) < c.args.len() }) { return false }
+    agent_close_net(mut a)
+    if !a.text_end_sent { out.push(.TextEnd) }
+    if thinks && a.job == .Chat && a.stream_text.len() + a.calls.len() == 0 {
+        a.stream_reason.truncate(from)
+        agent_keep_thoughts(mut a, mut out)
+        return true
+    }
+    a.stream_text.clear()
+    a.calls.clear()
+    out.push(.StepEnd)
+    agent_try_again(mut a, mut out, "The model only repeated itself", true)
+    if a.job == .Chat { a.nudge = REPEATED }
+    true
 }
 
 /// The connection has nothing more: a whole reply, or something to try again.
@@ -1734,7 +1772,7 @@ priv fn agent_keep_thoughts(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C
     // The time that it thought is no failure to reach the server.
     a.tries = 0
     if a.thinking > MAX_THINKING { a.bad_replies = MAX_BAD }
-    agent_try_again(mut a, mut out, "The reply reached the output limit", false)
+    agent_try_again(mut a, mut out, "The model thought without an end", false)
     a.retry_deadline = 0
 }
 
