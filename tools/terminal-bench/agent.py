@@ -64,7 +64,7 @@ class Agent(BaseInstalledAgent):
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         effort = f"--effort {shlex.quote(self.effort)} " if self.effort else ""
         # One task in a loop can cost more than all the others together.
-        limit = f"--max-cost {float(os.environ.get('MAX_COST') or 4):.2f} "
+        limit = f"--max-cost {float(os.environ.get('MAX_COST') or 0.25):.2f} "
         try:
             # The task's own time limit ends a run, not a number of steps. Events and errors go to files, so nothing waits for a reader.
             await self.exec_as_agent(
