@@ -5,7 +5,6 @@ const HM: u64 = 6144
 const HREAD: u64 = 524288
 const SPAN_MAX: u64 = 80
 const HHEAD: str = "[added automatically]\n"
-const HSRC: str = " rs c h cc cpp cxx hpp hh hxx m mm go py js jsx ts tsx mjs cjs java kt rb php cs swift scala sh bash zsh lua pl r sql dart ex exs erl hs ml clj vue svelte blood html css scss "
 
 @overflow(wrap)
 pub fn after(call: app.types.ToolCall, result: app.types.ToolResult, cwd: str, seen: Vec<str>) -> str
@@ -18,8 +17,6 @@ needs { std.sys.Fs, std.sys.Env } {
         let gone = h_gone(result.output, base)
         return if gone.is_empty() { h_bash(result.output, base, seen) } else { gone }
     }
-    if n == "glob" { return h_pick(call.args, result, base, seen, false) }
-    if n == "list" { return h_pick(call.args, result, base, seen, true) }
     ""
 }
 
@@ -416,56 +413,4 @@ needs { std.sys.Fs, std.sys.Env } {
         le = if ls > 0 { ls - 1 } else { 0 }
     }
     h_done(move out)
-}
-
-@overflow(wrap)
-priv fn h_source(path: str) -> bool {
-    let pb: [u8] = path
-    let sb: [u8] = HSRC
-    let i = pb.len
-    while i > 0 {
-        i -= 1
-        let c = pb[i]
-        if c == '/' { return false }
-        if c == '.' {
-            if pb.len - i > 11 || pb.len - i < 2 { return false }
-            return h_has(sb, pb[i + 1..])
-        }
-    }
-    false
-}
-
-@overflow(wrap)
-priv fn h_pick(args: str, result: app.types.ToolResult, base: str, seen: Vec<str>, list: bool) -> str
-needs { std.sys.Fs, std.sys.Env } {
-    if !result.ok { return "" }
-    let t: view str = std.text.trim_view(result.output)
-    let tb: [u8] = t
-    if tb.len == 0 || h_has(tb, b"\n") { return "" }
-    let raw: str = if list {
-        let i = tb.len
-        let sep = u64.MAX
-        while i > 2 {
-            i -= 1
-            if tb[i] == ' ' && tb[i - 1] == ' ' {
-                sep = i - 1
-                break
-            }
-        }
-        if sep == u64.MAX || sep == 0 { return "" }
-        let root_arg = app.json.text_at(args, "path") ?? ""
-        let root = app.files.resolve(root_arg, base)
-        let ts: view str = t[0..sep]
-        app.files.resolve(ts.to_owned(), root)
-    } else {
-        app.files.resolve(t.to_owned(), base)
-    }
-    if raw.len() == 0 || !h_source(raw) { return "" }
-    let sz = h_usable(raw, base, seen)
-    if sz == 0 || sz >= HM { return "" }
-    let fb = std.bytes.Bytes.new()
-    if !h_load(raw, HM, mut fb) { return "" }
-    let out = h_start()
-    h_row(mut out, fb.view_of())
-    out.into_str_lossy()
 }

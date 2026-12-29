@@ -592,6 +592,17 @@ priv fn real_target(path: str, cwd: str) -> Result<str, str> needs {
     .Ok(r)
 }
 
+/// What to say when a path leads to a folder that does not exist but is spelled almost like the workspace, else "". Models miscopy long names,
+/// and a question to the user would not help them.
+pub fn strayed(args: str, cwd: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let path = resolve(app.json.text_at(args, "path") ?? return "", cwd)
+    let at: u64 = 0
+    for _ in 1..cwd.split("/").len() { at = path.find_from("/", at + 1) ?? path.len() }
+    let folder: str = path[0..at].clone()
+    if folder == cwd || app.edits.likeness(folder, cwd) < 85 || (std.sys.Fs.exists(folder) ?? true) { return "" }
+    "There is no $folder. The workspace is $cwd: use paths relative to it, here ${if at < path.len() { path[at + 1..] } else { "." }}"
+}
+
 /// Says that the file is not there, and names up to three files of the workspace that may be meant.
 pub fn missing_message(rel: str, cwd: str) -> str needs { std.sys.Fs } {
     let leaf = std.text.ascii_lower_str(std.path.file_name(rel) ?? "")

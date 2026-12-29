@@ -1252,7 +1252,7 @@ priv fn agent_question(mut a: Agent, raw: app.types.ToolCall) -> app.types.ToolC
 priv fn agent_allowed(mut a: Agent, raw: app.types.ToolCall) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     let call = a.undo.gate(raw.clone(), a.cwd)
     // A tool that does not exist can do nothing, and the model must hear so.
-    if call.name == "ask_user" || !app.tools.known(call.name) { return true }
+    if call.name == "ask_user" || !app.tools.known(call.name) || !app.files.strayed(call.args, a.cwd).is_empty() { return true }
     // Every mode asks: a page or a file could have talked the model into it.
     if call.name == "remember" { return false }
     if a.gate_writes && (call.name == "write" || call.name == "edit") { return false }

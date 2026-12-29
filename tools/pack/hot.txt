@@ -784,6 +784,7 @@ app.files.has_bom
 app.files.inside
 app.files.like_before
 app.files.resolve
+app.files.strayed
 app.files.sum_of
 app.files.text_of
 app.highlight.clean
