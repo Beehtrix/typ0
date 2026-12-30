@@ -11,6 +11,8 @@ What you choose comes first: `--model`, `TYP0_MODEL`, the model and the provider
 1. A key in `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`, `OPENROUTER_API_KEY` or `GROQ_API_KEY`, in this order. Anthropic is first because the default model is its own, so the key changes only who serves it. The others stand as in the list of `/connect`. Commands such as `ask`, `each` and `commit` do the same.
 2. In the interface, a model on this computer that can call tools: from Ollama 0.30 or later, then from LM Studio.
 
+The preview for Windows does not look for either.
+
 One line says what is in use. `/connect` and `/model` change it, and the settings keep what you choose there.
 
 A key goes only to its own provider, and the settings get at most the name of its variable. When `OPENAI_BASE_URL` or its like for another provider names a different server, the key next to it is left alone.

@@ -49,7 +49,8 @@ pub fn load() -> Config needs { std.sys.Fs, std.sys.Env } {
     let cfg = file_config()
     apply_env(mut cfg)
     if cfg.broken || !cfg.key.is_empty() || cfg.base != GATEWAY { cfg.chosen = true }
-    if !cfg.chosen { app.providers.detect(mut cfg) }
+    // The program for Windows knows only the gateway and --base.
+    if !cfg.chosen && !std.os.windows() { app.providers.detect(mut cfg) }
     cfg
 }
 
