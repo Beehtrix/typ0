@@ -214,3 +214,17 @@ jobs:
           if ($LASTEXITCODE -or $version -ne "$name $($env:GITHUB_REF_NAME.Substring(1))") {
             throw "Incorrect installed version $version"
           }
+
+  packages:
+    if: vars.PUBLISH_PACKAGES != ''
+    needs: install
+    runs-on: ubuntu-24.04
+    # The release is out, and packages.yml is a run of its own: neither can fail this one.
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Start packages.yml for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run packages.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"

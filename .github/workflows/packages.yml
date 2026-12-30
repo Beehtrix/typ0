@@ -1,0 +1,146 @@
+name: packages
+
+# Builds the packages of a release from its verified files, tries them, and publishes to the registries that the repository variable
+# PUBLISH_PACKAGES names ("npm pypi"). release.yml starts it for each new tag. By hand, choose the tag under "Use workflow from".
+# tools/distribution/README.md says what the owner sets up before.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: packages
+
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      name: ${{ steps.build.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the release and verify where it comes from
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist
+          cd dist
+          sha256sum -c SHA256SUMS
+          for file in *; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+      - name: Build the packages
+        id: build
+        run: |
+          out=$(python3 tools/distribution/build.py dist)
+          test "$(basename "$out")" = "${GITHUB_REF_NAME#v}"
+          mv "$out" packages
+          echo "name=$(awk -F'"' '/^pub const NAME: str/ {print $2}' src/main.blood)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: packages/
+          if-no-files-found: error
+          retention-days: 7
+
+  try:
+    name: Try on ${{ matrix.runner }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions: {}
+    defaults:
+      run:
+        shell: bash
+    env:
+      APP_NAME: ${{ needs.build.outputs.name }}
+      # As optional dependencies npm takes the launcher and, of the programs, only the one for this computer.
+      TRY_NPM: |
+        mkdir npm && cd npm
+        npm install --ignore-scripts --save-optional ../packages/*.tgz
+        npx --no -- "$APP_NAME" --version | tr -d '\r' | grep -Fx "$APP_NAME ${GITHUB_REF_NAME#v}"
+        if npx --no -- "$APP_NAME" --no-such-option; then echo "The exit code got lost" >&2; exit 1; fi
+        cd ..
+      TRY_WHEEL: |
+        python3 -m venv venv
+        venv/bin/pip install --no-index --find-links packages "$APP_NAME-cli"
+        venv/bin/"$APP_NAME" --version | grep -Fx "$APP_NAME ${GITHUB_REF_NAME#v}"
+        venv/bin/"$APP_NAME-cli" --version
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packages
+      - run: sh -ec "$TRY_NPM"
+      - if: runner.os != 'Windows'
+        run: sh -ec "$TRY_WHEEL"
+      - name: Alpine
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -e APP_NAME -e GITHUB_REF_NAME -v "$PWD/packages:/try/packages:ro" -w /try alpine:3.22 \
+            sh -ec "apk add --no-cache nodejs npm python3
+          $TRY_NPM
+          $TRY_WHEEL"
+
+  npm:
+    if: contains(vars.PUBLISH_PACKAGES, 'npm')
+    needs: [build, try]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packages
+      # Trusted publishing needs npm 11.5.1 or later.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Publish the programs, and then the package that needs them
+        working-directory: packages
+        env:
+          APP_NAME: ${{ needs.build.outputs.name }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          for file in "$APP_NAME"-*-*.tgz "$APP_NAME-$version.tgz"; do
+            package=${file%"-$version.tgz"}
+            if [ "$(npm view "$package@$version" version 2>/dev/null)" = "$version" ]; then
+              echo "$package $version is there already"
+            else
+              npm publish "./$file"
+            fi
+          done
+
+  pypi:
+    if: contains(vars.PUBLISH_PACKAGES, 'pypi')
+    needs: try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packages
+      - run: mkdir wheels && mv packages/*.whl wheels/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: wheels
+          skip-existing: true

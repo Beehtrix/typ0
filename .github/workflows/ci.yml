@@ -18,9 +18,15 @@ jobs:
       contents: read
     uses: ./.github/workflows/build.yml
 
+  ports:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ports.yml
+
   packages:
     if: github.event_name == 'workflow_dispatch'
-    needs: build
+    needs: [build, ports]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
