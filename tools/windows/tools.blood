@@ -589,7 +589,7 @@ priv fn win_grep(mut scan: WinScan, path: str, ui: app.winconsole.Console) needs
             scan.cancelled = app.winconsole.interrupted(ui)
             if scan.cancelled || app.wintools.Native.now() >= scan.until { scan.g.cut = true; break }
         }
-        if !line_matches(scan.re, text[at..end], mut scan.g.vm) {
+        let .Some(hit) = match_end(scan.re, text[at..end], mut scan.g.vm) else {
             if after > 0 {
                 grep_row(mut scan.g, text, path, line, at, end, '-')
                 after -= 1
@@ -611,7 +611,9 @@ priv fn win_grep(mut scan: WinScan, path: str, ui: app.winconsole.Console) needs
             grep_row(mut scan.g, text, path, line - lines, from, to, '-')
             lines -= 1
         }
-        grep_row(mut scan.g, text, path, line, at, end, ':')
+        let start = at + hit.saturating_sub(LINE_LIMIT)
+        while start < at + hit && (text[start] & 0xc0) == 0x80 { start += 1 }
+        grep_row(mut scan.g, text, path, line, start, end, ':')
         scan.g.shown += 1
         after = scan.g.ctx
         done = pos
