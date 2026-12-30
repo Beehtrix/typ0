@@ -1103,6 +1103,21 @@ static void secrets(void) {
     check(strstr(last_request, "from-code") && !strstr(last_request, "from-env"), "grep finds the other file and leaves .env out", results());
 }
 
+/* What a file above the searched folder leaves out stays out, unless the call names it. */
+static void ignored(void) {
+#define PACKAGE "mkdir -p .git/info packages/web/src packages/web/dist packages/web/node_modules/x/lib; cd packages/web; printf 'lib\\nnode_modules\\n/packages/web/dist\\n' > ../../.gitignore; echo e.js > ../../.git/info/exclude; " \
+                "for f in src/a src/e dist/d node_modules/x/i node_modules/x/lib/l; do echo needle > $f.js; done; "
+#define SEARCH(path) CALL("0", "grep", "{\\\"pattern\\\":\\\"needle\\\"" path "}") CALL("1", "glob", "{\\\"pattern\\\":\\\"**/*.js\\\"" path "}") FINISH("tool_calls")
+    ask("ignored-below", PACKAGE "cd ../..; exec \"$TYP0\" ask --mode full 'search'", SEARCH(",\\\"path\\\":\\\"packages/web\\\""), ANSWER, 0, "a task searches a folder of a repository");
+    check(strstr(last_request, "a.js:1:needle") && strstr(last_request, "\"text\":\"packages/web/src/a.js\\n") && !strstr(last_request, "d.js") && !strstr(last_request, "e.js") &&
+          !strstr(last_request, "i.js"), "the rules of the root count there", results());
+    ask("ignored-start", PACKAGE "exec \"$TYP0\" ask --mode full 'search'", SEARCH(""), ANSWER, 0, "a task starts in a folder of a repository");
+    check(strstr(last_request, "a.js:1:needle") && !strstr(last_request, "d.js") && !strstr(last_request, "e.js") && !strstr(last_request, "i.js"),
+          "the rules of the root count there too", results());
+    ask("ignored-named", PACKAGE "exec \"$TYP0\" ask --mode full 'search'", SEARCH(",\\\"path\\\":\\\"node_modules/x\\\""), ANSWER, 0, "a task searches an ignored folder by its name");
+    check(strstr(last_request, "i.js:1:needle") && strstr(last_request, "l.js:1:needle"), "it finds all that is in it", results());
+}
+
 /* The remote is a folder, and gh a script that keeps the title and the text it gets. typ0 takes no gh from below /tmp. */
 static void pull_request(void) {
     static const char SETUP[] =
@@ -1753,7 +1768,7 @@ static const struct {
 #endif
     {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"clusters", clusters}, {"tabs", tabs}, {"paste", paste}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
     {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"loops", loops}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"messages", messages}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"rules", rules}, {"hooks", hooks}, {"back", back}, {"thoughts", thoughts}, {"reviews", reviews}, {"fitting", fitting}, {"again", again}, {"budget", budget},
-    {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
+    {"search", web_search}, {"secrets", secrets}, {"ignored", ignored}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
     {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
 };

@@ -50,7 +50,9 @@ pub struct Walk {
     /// The paths one after the other, and where each begins.
     buf: std.bytes.Bytes = std.bytes.Bytes.new()
     offs: Vec<u64> = [0]
+    /// The folder the walk is in, from the root of the repository on. The first `skip` bytes lead to where the walk began.
     dir: std.bytes.Bytes = std.bytes.Bytes.new()
+    skip: u64 = 0
     frames: Vec<WalkFrame> = []
     rules: Vec<IgnoreRule> = []
     started: bool = false
@@ -69,7 +71,7 @@ pub fn Walk.path(w: Walk, i: u64) -> str {
 
 /// Goes into the folder `dir`, whose path was `before` long without its last part.
 priv fn enter(mut w: Walk, before: u64) needs { std.sys.Fs } {
-    let path = if w.dir.is_empty() { w.root.clone() } else { std.path.join(w.root, w.dir.to_str() ?? "") }
+    let path = if w.frames.is_empty() { w.root.clone() } else { std.path.join(w.root, std.text.from_utf8_slice(w.dir.view_of()[w.skip..]) ?? "") }
     let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) ?? []
     let frame = WalkFrame { entries: [], dir: before, rules: w.rules.len() }
     for e in entries {
@@ -79,9 +81,35 @@ priv fn enter(mut w: Walk, before: u64) needs { std.sys.Fs } {
     w.frames.push(frame)
 }
 
+/// Loads the rules above the folder where the walk begins, from the root of its repository down.
+priv fn load_above(mut w: Walk) needs { std.sys.Fs } {
+    let start = std.sys.Fs.resolve(w.root) ?? return
+    let top = start.len()
+    while !(std.sys.Fs.exists("${start[..top]}/.git") ?? false) {
+        if top == 0 { return }
+        top -= 1
+        while top > 0 && start.byte(top) != '/' { top -= 1 }
+    }
+    load_gitignore("${start[..top]}/.git/info/exclude", 0, mut w.rules)
+    if top == start.len() { return }
+    for at in top..start.len() {
+        if start.byte(at) != '/' { continue }
+        load_gitignore("${start[..at]}/.gitignore", at - top, mut w.rules)
+        let end = start.find_from("/", at + 1) ?? start.len()
+        // The walk was asked to go into this folder, and git has no rules for what is in it.
+        if is_ignored(w.rules, start[top + 1..end], start[at + 1..end], true) { w.rules.clear() }
+    }
+    w.dir.push_str(start[top + 1..])
+    w.skip = w.dir.len() + 1
+}
+
 /// Looks at about `budget` files. True when there are no more.
 pub fn Walk.step(mut w: Walk, budget: u64) -> bool needs { std.sys.Fs } {
-    if !w.started { enter(mut w, 0) }
+    if !w.started {
+        load_above(mut w)
+        let before = w.dir.len()
+        enter(mut w, before)
+    }
     w.started = true
     let got: u64 = 0u64
     while got < budget && !w.done {
@@ -94,6 +122,14 @@ pub fn Walk.step(mut w: Walk, budget: u64) -> bool needs { std.sys.Fs } {
         w.frames[top - 1].next += 1
         if at >= w.frames[top - 1].entries.len() {
             w.dir.truncate(w.frames[top - 1].dir)
+            // A rule for all that a folder holds, such as "dist/*" or the "*" that a venv brings, means the folder, and that was asked for.
+            if top == 1 && w.skip > 0 && (w.len() == 0 || (w.len() == 1 && w.path(0).starts_with(".git"))) && is_ignored(w.rules, "${w.dir.to_str() ?? ""}/", "", true) {
+                w.buf.clear()
+                w.offs.truncate(1)
+                w.rules.clear()
+                w.frames[0].next = 0
+                continue
+            }
             w.rules.truncate(w.frames[top - 1].rules)
             w.frames.truncate(top - 1)
             continue
@@ -105,14 +141,14 @@ pub fn Walk.step(mut w: Walk, budget: u64) -> bool needs { std.sys.Fs } {
         let from = w.dir.len()
         w.dir.push_str(w.frames[top - 1].entries[at].name)
         let path: [u8] = w.dir.view_of()
-        if !(folder || kind is .File) || path[from..] == b".git"[..] || is_ignored(w.rules, path, path[from..], folder) {
+        if !(folder || kind is .File) || is_ignored(w.rules, path, path[from..], folder) {
             w.dir.truncate(before)
         } else if folder {
             enter(mut w, before)
             // A folder is more work than a file.
             got += 8
         } else {
-            w.buf.push_bytes(path)
+            w.buf.push_bytes(path[w.skip..])
             w.offs.push(w.buf.len())
             w.dir.truncate(before)
             got += 1u64
@@ -249,8 +285,7 @@ pub fn glob_match(p: [u8], t: [u8]) -> bool {
 }
 
 priv fn load_gitignore(path: str, from: u64, mut rules: Vec<IgnoreRule>) needs { std.sys.Fs } {
-    let text: str = std.sys.Fs.read_text(path) ?? ""
-    if text.len() > GITIGNORE_BYTES { return }
+    let text = (std.sys.Fs.read_regular_bounded_nofollow(path, GITIGNORE_BYTES) ?? return).into_str() ?? return
     for raw in text.lines() {
         let line = raw.trim()
         let a: u64 = 0
@@ -268,6 +303,7 @@ priv fn load_gitignore(path: str, from: u64, mut rules: Vec<IgnoreRule>) needs {
 }
 
 priv fn is_ignored(rules: Vec<IgnoreRule>, full: [u8], name: [u8], is_dir: bool) -> bool {
+    if name == b".git"[..] { return true }
     let out: bool = false
     for r in rules {
         if r.negated != out || (r.dir_only && !is_dir) { continue }
