@@ -1,38 +1,118 @@
-"""One line per job: score, billed cost, tokens and the time the agent worked."""
+"""Report Harbor trials with the same token prices for every harness."""
 
+import argparse
+import csv
 import json
 import statistics
 import sys
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("out", type=Path)
+parser.add_argument("-v", action="store_true", help="show every trial")
+parser.add_argument("--paired", action="store_true", help="compare only task and pass pairs recorded for all harnesses")
+parser.add_argument("--csv", action="store_true", help="write one row per recorded trial, without any session contents")
+args = parser.parse_args()
+out = args.out
+about = json.loads((out / "about.json").read_text())
+checksums = {}
+prices = about["pricing"]
+fresh_rate, cached_rate, output_rate = (float(prices[k]) for k in ("prompt", "input_cache_read", "completion"))
+
 
 def seconds(span):
-    if not span or not span.get("finished_at"):
-        return None
-    start, end = (datetime.fromisoformat(span[k]) for k in ("started_at", "finished_at"))
-    return (end - start).total_seconds()
+    if span and span.get("finished_at") and span.get("started_at"):
+        start, end = (datetime.fromisoformat(span[k]) for k in ("started_at", "finished_at"))
+        return round((end - start).total_seconds(), 3)
 
 
-print("| Job | Version | Passed | Errors | Billed | Billed per pass | Reported | Input | Cached | Output | Median time | Total time |")
-print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-for job in sorted(p for p in Path(sys.argv[1]).iterdir() if p.is_dir()):
-    trials = [json.loads(p.read_text()) for p in job.glob("*/result.json")]
+def read_trial(path):
+    data = json.loads(path.read_text())
+    harness, number = path.parts[-3].rsplit("-", 1)
+    task = data["task_name"].split("/")[-1]
+    agent = data["config"]["agent"]
+    if agent["model_name"] != "openrouter/" + about["model"] or agent["kwargs"].get("reasoning_effort") != about["effort"]:
+        sys.exit(f"Different model or effort in {path}")
+    if checksums.setdefault(task, data["task_checksum"]) != data["task_checksum"]:
+        sys.exit(f"Different task contents in {path}")
+    used = data.get("agent_result") or {}
+    total, cached, output = (used.get(k) for k in ("n_input_tokens", "n_cache_tokens", "n_output_tokens"))
+    steps = (used.get("metadata") or {}).get("steps")
+    trajectory = path.parent / "agent/trajectory.json"
+    if trajectory.exists():
+        metrics = [s["metrics"] for s in json.loads(trajectory.read_text())["steps"] if s.get("metrics")]
+        steps = steps or len(metrics)
+        if harness == "opencode-v2" and output is not None:
+            output += sum((m.get("extra") or {}).get("reasoning_tokens") or 0 for m in metrics)
+    error = (data.get("exception_info") or {}).get("exception_type")
+    reward = ((data.get("verifier_result") or {}).get("rewards") or {}).get("reward")
+    cost = None
+    if total and output is not None and 0 <= (cached or 0) <= total:
+        cached = cached or 0
+        cost = round((total - cached) * fresh_rate + cached * cached_rate + output * output_rate, 10)
+    return dict(model=about["model"], harness=harness, trial=int(number), task=task,
+                version=(data.get("agent_info") or {}).get("version"), task_checksum=checksums[task],
+                passed=int(reward == 1), verified=int(reward is not None), error=error or "",
+                setup_s=seconds(data.get("agent_setup")), agent_s=seconds(data.get("agent_execution")),
+                input_tokens=total, cached_tokens=cached, output_tokens=output, steps=steps, estimated_usd=cost)
+
+
+runs = defaultdict(dict)
+for path in sorted(out.glob("*/*__*/result.json")):
+    row = read_trial(path)
+    key = row["task"], row["trial"]
+    trials = runs[row["harness"]]
+    if key in trials:
+        sys.exit(f"Duplicate trial in {path}")
+    trials[key] = row
+
+if "passes" in about:
+    expected = {(task, n) for task in about["tasks"] for n in range(1, about["passes"] + 1)}
+    for spec in about["harnesses"]:
+        name = spec.split("=")[0].split("@")[0]
+        if runs[name].keys() - expected:
+            sys.exit(f"Unexpected trial for {name}")
+        if len(runs[name]) != len(expected):
+            print(f"{name}: {len(runs[name])}/{len(expected)} trials recorded", file=sys.stderr)
+common = set.intersection(*(set(items) for items in runs.values())) if runs else set()
+if args.paired:
+    for name, items in runs.items():
+        runs[name] = {k: items[k] for k in sorted(common)}
+rows = [row for items in runs.values() for row in items.values()]
+if not rows:
+    sys.exit("No matching trials yet")
+if args.csv:
+    writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    sys.exit()
+
+
+def median(values):
+    times = [v for v in values if v is not None]
+    return f"{statistics.median(times):.1f} s" if times else "n/a"
+
+
+if args.v:
+    for r in sorted(rows, key=lambda r: (r["task"], r["trial"], r["harness"])):
+        print(r["task"], r["trial"], r["harness"], "pass" if r["passed"] else "FAIL",
+              r["input_tokens"], "in", r["cached_tokens"], "cached", r["output_tokens"], "out",
+              r["estimated_usd"], "USD", r["agent_s"], "s", r["error"])
+    print()
+print("| Harness | Passed | Unverified | Metered | Cost | Cost per success | Input | Cached | Output | Median execution | Median setup |")
+print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+for name, trials in sorted(runs.items()):
     if not trials:
         continue
-    passed = sum(((t.get("verifier_result") or {}).get("rewards") or {}).get("reward", 0) == 1 for t in trials)
-    errors = sum(bool(t.get("exception_info")) for t in trials)
-    used = [t.get("agent_result") or {} for t in trials]
-    total = lambda key: sum(u.get(key) or 0 for u in used)
-    times = [s for t in trials if (s := seconds(t.get("agent_execution"))) is not None] or [0]
-    bill = job / "billed.json"
-    cost = None
-    if bill.exists():
-        both = json.loads(bill.read_text())
-        cost = both["after"] - both["before"]
-    money = lambda x: "?" if x is None else f"${x:.2f}"
-    print(
-        f"| {job.name} | {trials[0]['agent_info'].get('version')} | {passed}/{len(trials)} ({passed / len(trials):.1%}) | {errors} | {money(cost)} "
-        f"| {money(cost / passed if cost is not None and passed else None)} | {money(total('cost_usd'))} | {total('n_input_tokens'):,} "
-        f"| {total('n_cache_tokens'):,} | {total('n_output_tokens'):,} | {statistics.median(times):.0f} s | {sum(times) / 3600:.1f} h |"
-    )
+    items = trials.values()
+    n = len(items)
+    passed = sum(r["passed"] for r in items)
+    missing = n - sum(r["verified"] for r in items)
+    metered = [r for r in items if r["estimated_usd"] is not None]
+    cost = sum(r["estimated_usd"] for r in metered)
+    unit = f"${cost / passed:.5f}" if passed and len(metered) == n else "n/a"
+    counts = " | ".join(f"{sum(r[k] for r in metered):,}" for k in ("input_tokens", "cached_tokens", "output_tokens"))
+    print(f"| {name} | {passed}/{n} ({passed/n:.1%}) | {missing} | {len(metered)}/{n} | ${cost:.4f} | {unit} | {counts} "
+          f"| {median(r['agent_s'] for r in items)} | {median(r['setup_s'] for r in items)} |")

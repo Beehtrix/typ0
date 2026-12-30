@@ -1,19 +1,40 @@
 # Terminal-Bench
 
-Compares the agent with other harnesses on the 89 tasks of [Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1), run by [Harbor](https://docs.harborframework.com) in local Docker containers. Every harness gets the same model through the same provider, the same effort and the time limits of the tasks. Web search of the harness is off for all; the containers have network access.
+Compare five coding agents in Linux x86-64 containers using [Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1) and [Harbor](https://docs.harborframework.com). This is a subset of the suite.
+
+## Reproduce
+
+Install Docker and uv. Put the project’s Linux x86-64 build in `dist`. Set `PIKACHU_BINARY` to the Linux x86-64 executable from Pikachu 1.1.2. Export `OPENROUTER_API_KEY` with a provider spending limit. Keep the output folder private because Harbor saves full sessions and commands.
 
 ```sh
-export OPENROUTER_API_KEY=...      # with a spending limit, and used for nothing else meanwhile: the bill is the difference before and after
-export AGENT_BUILDS=dist           # holds the linux-x86_64 build
-export MODEL=openrouter/z-ai/glm-5.3-flash
-
-tools/terminal-bench/run.sh self -- -l 3                # three tasks, to see that it works
-tools/terminal-bench/run.sh self opencode-v2 -- -l 20   # the same tasks with another harness
-python3 tools/terminal-bench/report.py terminal-bench-jobs
+export JOBS=3 BUDGET_USD=35
+tools/terminal-bench/compare.py build/jobs 3 tools/terminal-bench/tasks.txt \
+    self=dist pi@1.12.0 opencode-v2@2.7.0 fx@0.0.21 pikachu
+python3 tools/terminal-bench/report.py build/jobs --paired
+python3 tools/terminal-bench/report.py build/jobs --csv > build/trials.csv
 ```
 
-The other harnesses are `claude-code`, `codex`, `opencode-v2`, `pi` and `fx`. `TRIALS` sets the tries per task and `JOBS` how many tasks run at once, 3 unless you set it. Most tasks want 2 GB of memory each, a few up to 8 GB, so give Docker enough. `SANDBOX=modal`, `daytona` or `e2b` runs them elsewhere, with their own setup.
+Use an empty output folder. Each pass starts all five harnesses and waits for all of them to finish. `JOBS` sets concurrency per harness. The example runs up to 15 containers at once. The runner checks the increase in total key usage every 20 seconds and stops the comparison at `BUDGET_USD`. Leave headroom for pending requests. Runs sharing a key see overlapping usage. Never add their billed amounts together.
 
-The task images are built for x86-64. On Apple silicon, Docker emulates them, and slower commands meet the same time limits. Compare only runs from the same machine, and not with published scores. To see which tasks can pass on yours at all, run Harbor with `-a oracle`: it applies the reference solutions and needs no model.
+## Conditions
 
-`self` stops a task at `MAX_COST` dollars, 0.25 unless you set it. The other harnesses have no such limit, so say so when you publish. One try per task is a rough look.
+- The default model is `z-ai/glm-5.3-flashx`. The runner checks that one provider serves the model when the run starts. OpenCode uses the same model to title its sessions.
+- Each harness receives `high` reasoning effort. The [fx adapter](others.py) supplies model metadata so fx can send this setting. Providers control how they interpret it.
+- Native web search and fetch tools are disabled to limit access to published solutions. Shell commands can use the network to install packages.
+- The tasks set the time limits. Installation has its own timeout. No agent has a separate per-task dollar cap.
+- [The 21 tasks](tasks.txt) have expert estimates of at most 30 minutes, execution limits of at most 20 minutes and a 2 GB memory limit. The selection excludes two challenges involving a script filter bypass and extracting a flag from a vulnerable program. Apple silicon emulates x86-64, so compare runs on the same machine.
+
+The second model check uses the three tasks with five-minute expert estimates. Run it under the same conditions for every harness.
+
+```sh
+printf '%s\n' fix-git prove-plus-comm raman-fitting > build/short.txt
+MODEL=mistralai/mistral-5-flash JOBS=1 BUDGET_USD=5 \
+    tools/terminal-bench/compare.py build/short-jobs 3 build/short.txt \
+    self=dist pi@1.12.0 opencode-v2@2.7.0 fx@0.0.21 pikachu
+```
+
+## Reading the numbers
+
+`--paired` compares only tasks from the same pass recorded for every harness. While work is in progress this favors faster tasks. The default report shows all recorded attempts, including failures without a verifier result. Unverified attempts count as unsuccessful. Use `-v` for individual attempts or `--csv` to export measurements and task checksums without prompts, commands or session contents.
+
+The report checks the model, effort and task checksums. Execution time excludes setup and verification. Each model uses one price schedule from `about.json` for every harness. Estimated cost includes uncached input, cached input and output, with separately reported reasoning added for OpenCode. Where metering is incomplete the totals cover only metered trials and cost per success is unavailable. Provider invoices can differ from these estimates.

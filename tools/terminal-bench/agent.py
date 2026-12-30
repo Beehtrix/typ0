@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME = re.search(r'^pub const NAME: str = "(.+)"', (ROOT / "src/main.blood").read_text(), re.M).group(1)
 BINARY = f"/usr/local/bin/{NAME}"
 LOGS = EnvironmentPaths.agent_dir.as_posix()
+# No harness gets to use its web tools: they find the published solutions of the tasks. Blocked hosts would not do, because the search runs
+# on the provider's servers.
+CONFIG = {"permissions": {"deny": ["WebSearch", "WebFetch"]}}
 
 
 class Agent(BaseInstalledAgent):
@@ -49,8 +52,9 @@ class Agent(BaseInstalledAgent):
 
     @override
     async def configure(self, environment: BaseEnvironment) -> None:
-        # Some tasks bring skills and servers for the agent.
         home = f'"$HOME/.{NAME}"'
+        await self.exec_as_agent(environment, command=f"mkdir -p {home} && printf %s {shlex.quote(json.dumps(CONFIG))} > {home}/config.json")
+        # Some tasks bring skills and servers for the agent.
         if self.skills_dir:
             source = shlex.quote(self.skills_dir)
             await self.exec_as_agent(environment, command=f"mkdir -p {home}/skills && if [ -d {source} ]; then cp -R {source}/. {home}/skills/; fi")
@@ -63,14 +67,12 @@ class Agent(BaseInstalledAgent):
     @with_prompt_template
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         effort = f"--effort {shlex.quote(self.effort)} " if self.effort else ""
-        # One task in a loop can cost more than all the others together.
-        limit = f"--max-cost {float(os.environ.get('MAX_COST') or 0.25):.2f} "
         try:
             # The task's own time limit ends a run, not a number of steps. Events and errors go to files, so nothing waits for a reader.
             await self.exec_as_agent(
                 environment,
                 command=(
-                    f"{BINARY} ask --mode full --max-steps 100000 --json-stream --model {shlex.quote(self.model_name)} {effort}{limit}"
+                    f"{BINARY} ask --mode full --max-steps 100000 --json-stream --model {shlex.quote(self.model_name)} {effort}"
                     f"-- {shlex.quote(instruction)} </dev/null >{LOGS}/events.jsonl 2>{LOGS}/stderr.txt"
                 ),
                 env=self.model_connection.env,
