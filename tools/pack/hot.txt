@@ -177,6 +177,7 @@ app.json.skip_ws
 app.json.string_span
 app.json.text_at
 app.keys.key_escape
+app.keys.key_one
 app.keys.key_string_end
 app.login.is_key
 app.login.is_line
@@ -245,6 +246,7 @@ app.width.Wrapped.spaces
 app.width.append_close
 app.width.cells
 app.width.char_cells
+app.width.cluster_at
 app.width.esc_end
 app.width.fit
 app.width.glyph
@@ -331,6 +333,7 @@ ___blood_retain_t_2d0b974d54e789ba1e73da2f92f60ce3
 ___memcpy_chk
 _add_address
 _add_number
+_alive
 _blood$std.Vec.clear_6e1257aafb606af59b801b9042ad6bdfa3caa2e21b1fc03a4b$cc9ff4384b65b3d9a4fa5142e34488b7
 _blood$std.Vec.clear_84a86d1a98a4512dbaf431080181c20dbb0e95c7f30c43058e$adaa63d6ba3a3cb58f2a288df4d172dc
 _blood$std.Vec.clear_d21d121b3befce361b74b458807c9d1095845133956d60d158$a075930adbf9d2df53e50bf07c95cccc
@@ -458,6 +461,7 @@ app.keys.key_args
 app.keys.key_arrow
 app.keys.key_event_ok
 app.keys.key_nav
+app.keys.key_push_paste
 app.login.Check.stop
 app.login.first_word
 app.login.is_secret
@@ -514,6 +518,7 @@ app.tui.app_sessions_key
 app.tui.app_show_menu
 app.tui.app_sync_context
 app.tui.app_sync_menu
+app.width.step
 app.wire.Exchange.dial
 app.wire.Exchange.done
 app.wire.Exchange.fail
@@ -529,6 +534,7 @@ blood$std.sys.AtomicFile.create
 blood$std.sys.AtomicFile.write_all
 std.Eq_for_slice_T
 std.Vec.reverse
+std.bytes.Bytes.byte
 std.bytes.next_line
 std.bytes.trim_ascii
 std.fs_read_regular_bounded
@@ -543,7 +549,6 @@ std.rt.hot_slot_lease_idle_scoped
 std.rt.hot_slot_unclaim_and_unlink
 std.sys.Fs.close_quiet
 std.sys.Fs.read_regular_bounded
-std.text.decode_char
 std.text.from_utf8_lossy
 std.text.trim_start
 
@@ -579,6 +584,7 @@ ___blood_drop_t_7a6bb0e490079ce4b89d676fa4b835c1
 ___blood_drop_t_7b4e1e2d082d2195c3330eaa7bbcc331
 ___blood_drop_t_7ca683f02ca02eaecf82aa4099663885
 ___blood_drop_t_8f86ae99848c54f9d4b4800263e32f2d
+___blood_drop_t_9815d52ef13b17a8e0f01524c4aca0d5
 ___blood_drop_t_9a12c5c3995528d6a572444f459786c7
 ___blood_drop_t_9b7522ea84db0c472da674dff04f2b42
 ___blood_drop_t_Arr6
@@ -616,7 +622,6 @@ ___blood_drop_t_b9fa53c03e66e59a1fb9ad9a78403ea6
 ___blood_drop_t_bd1ef50f44c5174342e14e5092c8d7d5
 ___blood_drop_t_bde20b6df40aa7c907ff23d4a7528041
 ___blood_drop_t_bff27a5ddaa035881a4490ec6dee345a
-___blood_drop_t_c5532e640f4c5f6cf7a7b7c773cb1912
 ___blood_drop_t_c58ca962f25f283c23d78d642ba7873c
 ___blood_drop_t_c81a0eb36037571b13040ad4e017cbbc
 ___blood_drop_t_cc8bb7a3d9c99c30912a3ffa95c4122b
@@ -643,7 +648,6 @@ ___blood_retain_t_e906b4cb9b64e1fb5972b015ec807227
 ___blood_retain_t_ed0efbf9461fcda3dcd1dd67f98dc1cd
 ___blood_retain_t_f6c5bdbc359c0b68673ac511ab917179
 _access
-_alive
 _atexit
 _blood$std.Vec.append_move_1768fcff4e3d857195cb79d6f882ed4ae62a5f098c43$aab94802fa82f6a0d97149f06f6b8e99
 _blood$std.Vec.append_move_62937a3ba187506ec5fe254a3c80e1ddcbf39e27d8bf$3474c4f8de44613a9bada86d4887aef3
@@ -921,6 +925,7 @@ app.markdown.spaces
 app.markdown.split_cells
 app.markdown.styled
 app.markdown.table_rows
+app.markdown.untab
 app.markdown.until
 app.markdown.wrap_rows
 app.mcp.Hub.new
@@ -1021,6 +1026,9 @@ app.search.Walk.step
 app.search.counted
 app.search.enter
 app.search.index
+app.search.is_ignored
+app.search.load_above
+app.search.load_gitignore
 app.session.append
 app.session.append_locked
 app.session.bad_id
@@ -1123,7 +1131,6 @@ std.Vec.pop
 std.Vec.push_str
 std.Vec.with_capacity
 std.Vec.zeroed_u8
-std.bytes.Bytes.byte
 std.bytes.Bytes.push_hex
 std.bytes.is_valid_utf8
 std.bytes.of_str
@@ -1136,6 +1143,7 @@ std.sys.Fs.read_regular_bounded_nofollow
 std.text.Builder.finish
 std.text.Builder.push_str_range
 std.text.count
+std.text.decode_char
 std.text.find_byte_in
 std.text.rfind
 std.text.trim_end_view
