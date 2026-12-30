@@ -406,15 +406,22 @@ static void keys(void) {
     static const char *const KEYS[][2] = {{"\33[81u", "Q"}, {"\33[122u", "z"}, {"\33[233u", "é"}, {"\33[8364u", "€"}, {"\33[128512u", "😀"}};
     int fd;
     first_reply = last_reply = ANSWER;
+    with_escapes = 1;
     pid_t pid = open_session("keys", "", &fd);
+    check(strstr(seen, "\33[>5u") != NULL, "the terminal is asked for the key of the base layout too", seen);
+    with_escapes = 0;
+    type(fd, "\33[1089uкот");
+    check(shows(fd, "скот", 5), "text of a Cyrillic layout stays as it is", seen);
+    type(fd, "\33[1089::99;5u"); /* ctrl+c there; what comes next begins an empty prompt */
     for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++) {
         char what[64];
         snprintf(what, sizeof what, "the key %s shows in the composer", KEYS[i][1]);
         type(fd, KEYS[i][0]);
         check(shows(fd, KEYS[i][1], 5), what, seen);
     }
+    type(fd, "\33[44::119;5u"); /* ctrl+, on Dvorak, where a US keyboard has w: not ctrl+w */
     type(fd, "\r");
-    check(shows(fd, "finished.", 20) && strstr(last_request, "Qzé€😀"), "the model gets the typed characters", last_request);
+    check(shows(fd, "finished.", 20) && strstr(last_request, "\"text\":\"Qzé€😀\""), "the model gets the typed characters", last_request);
     close_session(pid, fd);
 }
 
@@ -442,11 +449,11 @@ static void paste(void) {
     int shown = shows(fd, "esc again", 5);
     clock_gettime(CLOCK_MONOTONIC, &to);
     check(shown && (to.tv_sec - from.tv_sec) * 1000 + (to.tv_nsec - from.tv_nsec) / 1000000 < 1000, "esc alone does not wait for more", seen);
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         *last_request = 0;
         type(fd, "\33[200~never-sent\rnor this\r");
         usleep(150000);
-        type(fd, i ? "\33[99;5u" : "\3");
+        type(fd, i == 0 ? "\3" : i == 1 ? "\33[99;5u" : "\33[1089::99;5u");
         usleep(150000);
         type(fd, "after it\r");
         check(shows(fd, "finished.", 10) && strstr(last_request, "after it") && !strstr(last_request, "never-sent"), "ctrl+c ends a paste without an end", last_request);

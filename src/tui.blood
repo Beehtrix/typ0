@@ -2775,7 +2775,7 @@ priv fn app_aside(mut ui: App, line: str, now: u64) needs { app.sys.C, std.sys.F
 
 /// Sets up the terminal again after another program had it.
 priv fn app_take_terminal(mut ui: App) needs { app.sys.C } {
-    let _ = app.sys.C.stdout_write("\x1b[?2004h\x1b[>1u\x1b[?7l${app.notify.FOCUS_ON}")
+    let _ = app.sys.C.stdout_write("\x1b[?2004h\x1b[>5u\x1b[?7l${app.notify.FOCUS_ON}")
     ui.focused = true
     ui.force_live = true
     ui.paint_dirty = true

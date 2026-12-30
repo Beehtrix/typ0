@@ -72,6 +72,8 @@ priv const NO_SUB: u64 = 1_000_001
 priv struct KeyArgs {
     p: [u64; 3]
     sub: u64 = NO_SUB
+    /// The key at that place of a US keyboard: the third part of the first field.
+    base: u64 = 0
     ok: bool = true
 }
 
@@ -80,18 +82,19 @@ priv struct KeyArgs {
 priv fn key_args(ps: [u8]) -> KeyArgs {
     let r = KeyArgs { p: [0; 3] }
     let f: u64 = 0
-    let in_sub = false
+    let part: u64 = 0
     for c in ps {
         if c == ';' {
             f += 1
-            in_sub = false
+            part = 0
         } else if c == ':' {
-            in_sub = true
+            part += 1
             if f == 1 && r.sub == NO_SUB { r.sub = 0 }
         } else if c >= '0' && c <= '9' {
             let d = (c - '0').to_u64()
-            if in_sub {
+            if part > 0 {
                 if f == 1 { r.sub = key_num(r.sub, d) }
+                else if f == 0 && part == 2 { r.base = key_num(r.base, d) }
             } else if f < 3 { r.p[f] = key_num(r.p[f], d) }
         } else {
             r.ok = false
@@ -466,7 +469,7 @@ priv fn key_csi_done(mut p: Parser, mut out: Vec<Key>, b: [u8], end: u64) -> u64
     if last == 'I' { out.push(Key.FocusIn); return used }
     if last == 'O' { out.push(Key.FocusOut); return used }
     if last == 'u' {
-        key_kitty(mut out, a.p[0], mods)
+        key_kitty(mut out, a.p[0], a.base, mods)
         return used
     }
     if last == '~' {
@@ -476,7 +479,7 @@ priv fn key_csi_done(mut p: Parser, mut out: Vec<Key>, b: [u8], end: u64) -> u64
             return used
         }
         if a.p[0] == 27 {
-            key_kitty(mut out, a.p[2], mods)
+            key_kitty(mut out, a.p[2], 0, mods)
             return used
         }
         if a.p[0] == 3 { out.push(Key.Delete) }
@@ -494,7 +497,7 @@ priv fn key_csi_done(mut p: Parser, mut out: Vec<Key>, b: [u8], end: u64) -> u64
 const KITTY_MAP: str = "\x1b\r\t\x7fxdDCABUVHFxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx0123456789./*-+\r=xDCABUVHFxdxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 
 @overflow(wrap)
-priv fn key_kitty(mut out: Vec<Key>, raw: u64, mods: u64) {
+priv fn key_kitty(mut out: Vec<Key>, raw: u64, base: u64, mods: u64) {
     let c = raw
     if raw >= 57344 && raw <= 57454 {
         let a = KITTY_MAP.byte(raw - 57344)
@@ -519,6 +522,8 @@ priv fn key_kitty(mut out: Vec<Key>, raw: u64, mods: u64) {
     } else {
         let lower = if c >= 65 && c <= 90 { c + 32 } else { c }
         if (mods & 4) != 0 {
+            // On a layout without Latin letters the place of the key counts. Punctuation of the others, such as Dvorak, stays what it is.
+            if c > 127 { lower = base }
             if lower >= 97 && lower <= 122 {
                 if lower == 119 { out.push(Key.DeleteWord) }
                 else if lower == 122 && (mods & 1) != 0 { out.push(Key.Redo) }

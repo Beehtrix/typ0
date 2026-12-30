@@ -79,7 +79,7 @@ pub struct Frame {
 /// Escapes that prepare the terminal: bracketed paste, wrap off, title, cursor at the bottom row.
 pub fn enter(rows: u64, title: str) -> str {
     let bottom: u64 = if rows == 0 { 1 } else { rows }
-    "\x1b[0m\x1b]8;;\x1b\\\x1b[?2004h\x1b[>1u\x1b[?7l\x1b]0;${title}\x1b\\\x1b[${bottom};1H\r\n"
+    "\x1b[0m\x1b]8;;\x1b\\\x1b[?2004h\x1b[>5u\x1b[?7l\x1b]0;${title}\x1b\\\x1b[${bottom};1H\r\n"
 }
 
 /// Undoes `enter` and leaves the cursor on a fresh row under the live area.
