@@ -220,12 +220,15 @@ static void *accept_clients(void *arg) {
     }
 }
 
-/* A server on a port of its own, which this returns. */
-static int listen_with(void *(*server_thread)(void *)) {
-    struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+/* A server on a port of its own, or on `at`. Returns the port, 0 when somebody else has that one. */
+static int listen_at(int at, void *(*server_thread)(void *)) {
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((uint16_t)at), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     socklen_t size = sizeof address;
     pthread_t thread;
-    int server = socket(AF_INET, SOCK_STREAM, 0);
+    int server = socket(AF_INET, SOCK_STREAM, 0), other = socket(AF_INET, SOCK_STREAM, 0), taken = at && !connect(other, (void *)&address, size);
+    close(other);
+    if (taken) return close(server), 0;
+    setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &(int){1}, sizeof(int));
     if (bind(server, (void *)&address, size) || listen(server, 64) || getsockname(server, (void *)&address, &size) ||
         pthread_create(&thread, NULL, server_thread, (void *)(long)server)) {
         perror("gateway");
@@ -233,6 +236,7 @@ static int listen_with(void *(*server_thread)(void *)) {
     }
     return ntohs(address.sin_port);
 }
+static int listen_with(void *(*server_thread)(void *)) { return listen_at(0, server_thread); }
 
 /* Runs a shell command, which ends in the start of $TYP0, in a new workspace; *fd is its terminal, or its output when it has none. */
 static pid_t start(const char *name, const char *command, int terminal, int *fd) {
@@ -1414,6 +1418,112 @@ static void whose_key(void) {
     close_session(pid, fd);
 }
 
+/* A proxy that lets nobody through and keeps the first line of each: no key leaves this machine, and it shows whose server was asked. */
+static char tunnels[4096];
+static void *serve_tunnels(void *arg) {
+    static const char NO[] = "HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n";
+    for (;;) {
+        char line[512] = "";
+        int client = accept((int)(long)arg, NULL, NULL);
+        if (read(client, line, sizeof line - 1) > 0 && strlen(tunnels) + sizeof line < sizeof tunnels) strncat(tunnels, line, strcspn(line, "\r")), strcat(tunnels, "\n");
+        if (write(client, NO, sizeof NO - 1) < 0) perror("proxy");
+        close(client);
+    }
+}
+
+/* Whether every tunnel was for `host`, and there was one. */
+static int only_to(const char *host) {
+    char line[128];
+    int lines = 0, own = 0;
+    snprintf(line, sizeof line, "CONNECT %s:443 ", host);
+    for (const char *at = tunnels; *at; at = strchr(at, '\n') + 1) lines++, own += !strncmp(at, line, strlen(line));
+    return lines && lines == own;
+}
+
+#define FAKE "-a-key-of-the-smoke-test"
+/* Nobody has set up anything, but a key in the environment says which provider will do. */
+static void found(void) {
+    char fresh[256], command[1024];
+    int fd, proxy = listen_with(serve_tunnels);
+    snprintf(fresh, sizeof fresh, "unset AI_GATEWAY_API_KEY TYP0_BASE_URL; export https_proxy=http://127.0.0.1:%d ", proxy);
+    snprintf(command, sizeof command, "%sOPENAI_API_KEY=sk-proj" FAKE "; ", fresh);
+    pid_t pid = open_session("found", command, &fd);
+    check(strstr(seen, "Using OpenAI with the key in OPENAI_API_KEY. /connect changes that.") || shows(fd, "with the key in OPENAI_API_KEY. /connect changes that.", 5), "one key in the environment is enough, and the interface says so", seen);
+    type(fd, "hi\r");
+    check(shows(fd, "No answer from api.openai.com", 10) && !strstr(seen, "connect a provider") && !strstr(seen, FAKE), "the prompt goes out without a question", seen);
+    check(only_to("api.openai.com"), "and only to the provider of the key", tunnels);
+    check(access(in_root("found-home/.typ0/config.json"), F_OK) != 0, "the settings stay empty", file("found-home/.typ0/config.json"));
+    type(fd, "\33");
+    check(shows(fd, "Cancelled", 5), "esc stops it", seen);
+    type(fd, "\25");
+    close_session(pid, fd);
+
+    *tunnels = 0;
+    snprintf(command, sizeof command, "%sDEEPSEEK_API_KEY=sk" FAKE " OPENAI_API_KEY=sk-proj" FAKE " ANTHROPIC_API_KEY=sk-ant" FAKE "; exec \"$TYP0\" ask --max-time 1s hi", fresh);
+    ask("found-many", command, ANSWER, ANSWER, 5, "with several keys a task runs too");
+    check(strstr(seen, "Using Anthropic with the key in ANTHROPIC_API_KEY. typ0 login changes that.") && only_to("api.anthropic.com") && !strstr(seen, FAKE), "with that of Anthropic, which comes first", seen);
+    *tunnels = 0;
+    snprintf(command, sizeof command, "%sOPENAI_API_KEY=sk" FAKE " OPENAI_BASE_URL=http://127.0.0.1:1/v1 GEMINI_API_KEY=sk-or-" FAKE " MISTRAL_API_KEY=mk" FAKE "; exec \"$TYP0\" ask --max-time 1s hi", fresh);
+    ask("found-foreign", command, ANSWER, ANSWER, 5, "keys that are for another server do not count");
+    check(strstr(seen, "Using Mistral") && only_to("api.mistral.ai"), "the next one does", tunnels);
+
+    *tunnels = 0;
+    keys_sent[0] = 0;
+    snprintf(command, sizeof command, "mkdir ~/.typ0; echo '{\"model\":\"corp/m\",\"providers\":{\"corp\":{\"base_url\":\"'$TYP0_BASE_URL'\",\"api_key\":\"ck-of-the-settings\"}}}' > ~/.typ0/config.json; %sOPENAI_API_KEY=sk-proj" FAKE "; exec \"$TYP0\" ask hi", fresh);
+    ask("found-chosen", command, ANSWER, ANSWER, 0, "a model in the settings comes before every key in the environment");
+    check(!*tunnels && !strstr(seen, "Using") && strstr(keys_sent, "/v1/chat/completions ck-of-the-settings") && !strstr(keys_sent, FAKE), "its server gets its own key and no other", keys_sent);
+    snprintf(command, sizeof command, "%sOPENAI_API_KEY=sk-proj" FAKE " TYP0_MODEL=openai/m; exec \"$TYP0\" ask hi", fresh);
+    ask("found-model", command, ANSWER, ANSWER, 1, "also when it needs a key that is missing");
+    check(strstr(seen, "No API key set") && !*tunnels, "which the program then asks for", seen);
+}
+
+static int without_tools;
+static const char *own_computer(const char *path, const char *body, const char *key) {
+    (void)body, (void)key;
+    if (!strcmp(path, "/api/tags"))
+        return without_tools ? "200 {\"models\":[{\"model\":\"plain:1b\",\"capabilities\":[\"completion\"]}]}" :
+            "200 {\"models\":[{\"model\":\"plain:1b\",\"capabilities\":[\"completion\"]},{\"model\":\"far:cloud\",\"remote_host\":\"https://ollama.com:443\",\"capabilities\":[\"tools\"]},"
+            "{\"model\":\"house:8b\",\"capabilities\":[\"completion\",\"tools\"]}]}";
+    return !strcmp(path, "/api/v0/models") ? "200 {\"data\":[{\"id\":\"first\",\"state\":\"not-loaded\",\"capabilities\":[\"tool_use\"]},{\"id\":\"studio\",\"state\":\"loaded\",\"capabilities\":[\"tool_use\"]}]}" : NULL;
+}
+
+/* Without a key a model of this computer will do. The ports are those of Ollama and LM Studio: with a real one there, this case is left out. */
+static void local(void) {
+    static const char FRESH[] = "unset AI_GATEWAY_API_KEY TYP0_BASE_URL; export https_proxy=http://127.0.0.1:1; ";
+    int fd;
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    for (int i = 0; i < 2; i++) {
+        int probe = socket(AF_INET, SOCK_STREAM, 0);
+        address.sin_port = htons(i ? 1234 : 11434);
+        int there = !connect(probe, (void *)&address, sizeof address);
+        close(probe);
+        if (there) {
+            printf("ok: left out, because this computer has a server at port %d\n", ntohs(address.sin_port));
+            return;
+        }
+    }
+    first_reply = last_reply = ANSWER;
+    pid_t pid = open_session("local-nothing", FRESH, &fd);
+    check(strstr(seen, "connect a provider") || shows(fd, "connect a provider", 5), "without a key and a server the list of providers opens", seen);
+    type(fd, "\33");
+    close_session(pid, fd);
+    account = own_computer;
+    check(listen_at(11434, accept_clients) && listen_at(1234, accept_clients), "a server listens where Ollama does, and one where LM Studio does", "");
+    pid = open_session("local", FRESH, &fd);
+    check(strstr(seen, "Using house:8b of Ollama") || shows(fd, "Using house:8b of Ollama on this computer. /connect changes that.", 5), "the first model of Ollama that calls tools and runs here is found", seen);
+    type(fd, "hi\r");
+    check(shows(fd, "finished.", 10) && !strstr(seen, "connect a provider") && strstr(last_request, "\"model\":\"house:8b\""), "and gets the prompt without a question", last_request);
+    close_session(pid, fd);
+    without_tools = 1;
+    pid = start("local-studio", "unset AI_GATEWAY_API_KEY TYP0_BASE_URL; exec \"$TYP0\" 'say hello'", 1, &fd);
+    check(shows(fd, "finished.", 10) && strstr(seen, "Using studio of LM Studio") && !strstr(seen, "connect a provider") && strstr(last_request, "\"model\":\"studio\""), "without one there LM Studio answers with what it has loaded, also a prompt of the command line", seen);
+    close_session(pid, fd);
+    pid = open_session("local-chosen", "mkdir ~/.typ0; echo '{\"model\":\"anthropic/m\"}' > ~/.typ0/config.json; unset AI_GATEWAY_API_KEY TYP0_BASE_URL; ", &fd);
+    check(strstr(seen, "connect a provider") || shows(fd, "connect a provider", 5), "a model in the settings comes before those", seen);
+    type(fd, "\33");
+    close_session(pid, fd);
+}
+
 static void broken(void) {
     ask("broken", "exec \"$TYP0\" ask hello", EVENT("{\"content\":\"The first half \"}", "}]}") FINISH("error"), ANSWER, 0,
         "a reply that the provider breaks off goes on");
@@ -1770,7 +1880,7 @@ static const struct {
     {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"loops", loops}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"messages", messages}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"rules", rules}, {"hooks", hooks}, {"back", back}, {"thoughts", thoughts}, {"reviews", reviews}, {"fitting", fitting}, {"again", again}, {"budget", budget},
     {"search", web_search}, {"secrets", secrets}, {"ignored", ignored}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},
-    {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"starts", starts}, {"refused", refused},
+    {"codes", codes}, {"doctor", doctor}, {"broken", broken}, {"responses", responses}, {"chatgpt", chatgpt}, {"endless", endless}, {"login", sign_in}, {"connect", connect_server}, {"address", address}, {"key", key}, {"late-key", late_key}, {"whose-key", whose_key}, {"found", found}, {"local", local}, {"starts", starts}, {"refused", refused},
 };
 
 int main(int argc, char **argv) {

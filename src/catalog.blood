@@ -26,6 +26,8 @@ pub struct Catalog {
     loaded: Vec<str> = []
     /// Models of the gateway that the user has from their maker: only their prices count.
     others: Vec<app.types.Model> = []
+    /// How many of HERE have been asked.
+    looked: u64 = 0
 }
 
 /// Asks only the gateway, which knows what the models of others cost and wants no key for that.
@@ -85,6 +87,52 @@ priv fn ask(mut c: Catalog, r: app.providers.Route) needs { app.sys.C, std.sys.F
     if c.loaded.contains(r.name) || (!r.problem.is_empty() && !r.name.is_empty()) { return }
     for s in c.sources { if s.name == r.name { return } }
     open(mut c, r, list_url(r), false)
+}
+
+/// The servers of this computer that say which of their models can call tools: where they say it, and their port as the kernel writes it.
+priv const HERE: [(str, str, str); 2] = [("ollama", "/api/tags", "2CAA"), ("lmstudio", "/api/v0/models", "04D2")]
+
+/// Looks for a model on this computer, at one server after the other. None while an answer is on its way, "" when there is no such model.
+pub fn Catalog.find_local(mut c: Catalog, cfg: app.config.Config) -> Option<str> needs { app.sys.C, std.sys.Fs, std.sys.Env } {
+    while c.looked < HERE.len() {
+        let (name, path, port) = HERE[c.looked]
+        if c.sources.is_empty() && listens(port) {
+            let r = app.providers.server(cfg, name)
+            open(mut c, r, "${r.base[..r.base.len() - 3]}$path", false)
+        }
+        if !c.sources.is_empty() {
+            let ok = step(mut c.sources[0])?
+            let id = if ok { model_with_tools(c.sources[0]) } else { "" }
+            c.stop()
+            if !id.is_empty() { return .Some(id) }
+        }
+        c.looked += 1
+    }
+    .Some("")
+}
+
+/// On Linux a request loads libcurl, which takes more memory than all the rest: so the kernel says first whether somebody listens.
+priv fn listens(port: str) -> bool needs { std.sys.Fs } {
+    if std.os.macos() { return true }
+    for name in ["tcp", "tcp6"] {
+        if (std.sys.Fs.read_text("/proc/net/$name") ?? "").contains(":$port 00000000") { return true }
+    }
+    false
+}
+
+/// The first one in the list, or the one that LM Studio has loaded. Ollama also lists models that run elsewhere.
+priv fn model_with_tools(s: Source) -> str {
+    let text = std.text.from_utf8_lossy(s.body.view_of())
+    let list = app.json.raw_at(text, if s.name == "ollama" { "models" } else { "data" })
+    let bytes: [u8] = list
+    let best = ""
+    for item in app.json.array_items(bytes, 0, bytes.len) ?? [] {
+        let one: str = list[item.0..item.1].clone()
+        let id = app.json.text_at(one, if s.name == "ollama" { "model" } else { "id" }) ?? ""
+        if id.is_empty() || id != app.stream.plain(id) || !app.json.raw_at(one, "capabilities").contains("\"tool") || one.contains("\"remote_host\"") { continue }
+        if best.is_empty() || app.json.text_at(one, "state") == .Some("loaded") { best = "${s.name}/$id" }
+    }
+    best
 }
 
 /// Where the server lists its models.

@@ -55,6 +55,8 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         std.sys.Stdio.eprintln(problem)
         return FAILED
     }
+    let note = app.providers.notice(cfg, "${app.NAME} login")
+    if !note.is_empty() { std.sys.Stdio.eprintln(note) }
     let sid = args.resume.clone()
     if args.last { for info in app.session.recent(cwd, 1) { sid = info.id.clone() } }
     let resuming = args.last || !sid.is_empty()
@@ -207,7 +209,8 @@ priv fn Run.step(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env,
             .TurnEnd => { ended = true }
             .Failed(why) => {
                 x.code = match x.agent.limit { .None => FAILED, .Steps => MAX_STEPS, .Cost => MAX_COST }
-                x.error = if why.is_empty() { "Failed" } else { why }
+                let refusal = app.providers.refusal(x.agent.cfg, why)
+                x.error = if !refusal.is_empty() { "$refusal ${app.NAME} login connects another provider." } else if why.is_empty() { "Failed" } else { why }
             }
             .Rules(path) => x.say("Read the rules in $path"),
             _ => {}

@@ -20,6 +20,10 @@ pub struct Config {
     pub sandbox: app.sandbox.Level = .On
     /// The JSON text of "providers", which app.providers reads when a request needs it.
     pub providers: str = ""
+    /// The user has a key of the gateway, or has said which model or provider to use.
+    pub chosen: bool = false
+    /// The known providers that app.providers has found by their keys in the environment, a bit for each.
+    pub found: u64 = 0
     /// The file is there but no JSON object: it is not used and never written over.
     pub broken: bool = false
 }
@@ -44,6 +48,8 @@ priv fn file_config() -> Config needs { std.sys.Fs, std.sys.Env } {
 pub fn load() -> Config needs { std.sys.Fs, std.sys.Env } {
     let cfg = file_config()
     apply_env(mut cfg)
+    if cfg.broken || !cfg.key.is_empty() || cfg.base != GATEWAY { cfg.chosen = true }
+    if !cfg.chosen { app.providers.detect(mut cfg) }
     cfg
 }
 
@@ -186,7 +192,10 @@ priv fn parse_text(text: str) -> Option<Config> {
         let .Some(f) = step.0 else { return .Some(cfg) }
         pos = step.1
         if app.json.key_is(bytes, f.key_start, f.key_end, "model") {
-            if app.json.string_span(bytes, f.val_start, f.val_end) is .Some(v) { cfg.model = v }
+            if app.json.string_span(bytes, f.val_start, f.val_end) is .Some(v) {
+                cfg.model = v
+                cfg.chosen = true
+            }
         } else if app.json.key_is(bytes, f.key_start, f.key_end, "effort") {
             if app.json.string_span(bytes, f.val_start, f.val_end) is .Some(v) { cfg.effort = v }
         } else if app.json.key_is(bytes, f.key_start, f.key_end, "mode") {
@@ -238,6 +247,7 @@ priv fn apply_env(mut c: Config) needs { std.sys.Env } {
     }
     if std.sys.Env.var_non_empty("TYP0_MODEL") is .Some(v) {
         c.model = v
+        c.chosen = true
     }
     if std.sys.Env.var_non_empty("TYP0_BASE_URL") is .Some(v) {
         c.base = normalize_base(v) ?? ""

@@ -10,11 +10,11 @@
 
 enum { OPTION = 1, SCREEN, KEYS, PROMPT, MAX_FUNCTIONS = 16384 };
 
-/* `arguments` and `keys` are split at '|'; an empty key only waits. `home` is new, or used at the root of a repository or below it. */
+/* `arguments`, `variables` and `keys` are split at '|'; an empty key only waits. `home` is new, or used at the root of a repository or below it. */
 enum { NEW, USED, BELOW };
 struct scenario {
     int group, home;
-    const char *arguments, *variable, *keys;
+    const char *arguments, *variables, *keys;
     int rows, columns;
 };
 
@@ -27,6 +27,9 @@ static const char ASKING[] = "say hello|\r|||||||||||||\4";
 static const char ANSWER_TO_USER[] = "## Done\n\nThe **bug** is in `main.c`, see [the notes](https://example.com/notes):\n\n- *first* this\n- then that\n\n1. one\n2. two\n\n"
                                      "```ts\n// adds\nconst sum = (a: number) => a + 1;\nreturn \"text\";\n```\n\n| file | lines |\n|---|---|\n| main.c | 12 |\n\nAll tests pass.\n";
 
+/* Nothing is set up: what is found in the environment belongs to the first screen, and the question to the servers of this computer follows it. */
+#define FRESH "TYP0_BASE_URL|AI_GATEWAY_API_KEY"
+
 static const struct scenario SCENARIOS[] = {
     {OPTION, NEW, "--version", 0, 0, 0, 0}, {OPTION, NEW, "-v", 0, 0, 0, 0}, {OPTION, NEW, "--help", 0, 0, 0, 0}, {OPTION, NEW, "-h", 0, 0, 0, 0},
     {SCREEN, NEW, "", 0, "", 30, 100}, {SCREEN, NEW, "", "TYP0_BASE_URL", "", 30, 100}, {SCREEN, NEW, "", "AI_GATEWAY_API_KEY", "", 30, 100},
@@ -36,6 +39,7 @@ static const struct scenario SCENARIOS[] = {
     {SCREEN, USED, "", 0, "", 30, 100}, {SCREEN, USED, "", "TYP0_BASE_URL", "", 30, 100}, {SCREEN, USED, "", "AI_GATEWAY_API_KEY", "", 30, 100},
     {SCREEN, USED, "", "COLORTERM=truecolor", "", 10, 38}, {SCREEN, USED, "", "COLORFGBG=15;0", "", 60, 220}, {SCREEN, BELOW, "", 0, "", 30, 100},
     {SCREEN, BELOW, "--full-access", "VERCEL_OIDC_TOKEN=t", "", 30, 100},
+    {SCREEN, NEW, "", FRESH "|OPENAI_API_KEY=x", "", 30, 100}, {KEYS, NEW, "", FRESH, "", 30, 100},
     {KEYS, NEW, "", 0, "\4", 30, 100}, {KEYS, NEW, "", 0, TYPING, 30, 100}, {KEYS, NEW, "", 0, EDITING, 30, 100},
     {KEYS, USED, "", 0, "\4", 30, 100}, {KEYS, USED, "", 0, TYPING, 30, 100}, {KEYS, USED, "", 0, EDITING, 30, 100},
     {PROMPT, NEW, "", 0, ASKING, 30, 100}, {PROMPT, USED, "", 0, ASKING, 30, 100}, {PROMPT, USED, "-c", 0, "", 30, 100},
@@ -85,7 +89,7 @@ static void answer(int fd, const char *text) {
 }
 
 static void run(const struct scenario *s, int wire, const char *home, const char *work, const char *record) {
-    char arguments[128], keys[512], variables[5][PATH_MAX], *argv[8] = {(char *)binary}, *key[64];
+    char arguments[128], keys[512], changes[128], variables[5][PATH_MAX], *argv[8] = {(char *)binary}, *key[64], *changed[4];
     char *env[16] = {variables[0], variables[1], variables[2], variables[3], "PATH=/usr/bin:/bin", "SHELL=/bin/zsh", "TERM=xterm-256color",
                      "LANG=en_US.UTF-8", "AI_GATEWAY_API_KEY=x", wire ? "TYP0_WIRE=1" : NULL};
     int fd = -1, status, nkeys = 0;
@@ -94,7 +98,7 @@ static void run(const struct scenario *s, int wire, const char *home, const char
     snprintf(variables[1], sizeof *variables, "PWD=%s", work);
     snprintf(variables[2], sizeof *variables, "TYP0_BASE_URL=http://127.0.0.1:%d/v1", port);
     snprintf(variables[3], sizeof *variables, "RECORD=%s", record);
-    if (s->variable) change(env, s->variable);
+    if (s->variables) for (int n = split(strcpy(changes, s->variables), changed, 4); n--;) change(env, changed[n]);
     strcpy(arguments, s->arguments);
     if (*arguments) split(arguments, argv + 1, 6);
     if (s->keys) nkeys = split(strcpy(keys, s->keys), key, 64);

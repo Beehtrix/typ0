@@ -46,6 +46,8 @@ Use `@` to add a file, `!` to run a command and `/help` to explore. Press `Ctrl+
 
 ### Connect a model
 
+With a key such as `OPENAI_API_KEY` in the environment, or with Ollama or LM Studio running, it starts without a question; the guide has [the order](GUIDE.md#connect-a-model).
+
 Use `/connect` to switch providers or run a local model with Ollama or LM Studio. With a ChatGPT subscription, run `typ0 login chatgpt` to sign in through your browser.
 
 ## Features

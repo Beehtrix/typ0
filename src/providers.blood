@@ -2,18 +2,18 @@
 /// every other id goes to the gateway.
 namespace app.providers
 
-/// Name, what people call it, address, the variable with its key, how its keys begin, and the page that makes them. All of it is from the
-/// documentation of each; Google and xAI answer a wrong key with 400.
+/// Name, what people call it, address, the variable with its key, how its keys begin, the page that makes them, and the model for a key that
+/// is found. All of it is from the documentation of each; Google and xAI answer a wrong key with 400.
 priv const KNOWN: [str; 13] = [
-    "openai|OpenAI|https://api.openai.com/v1|OPENAI_API_KEY|sk-proj-|platform.openai.com/api-keys",
-    "anthropic|Anthropic|https://api.anthropic.com/v1|ANTHROPIC_API_KEY|sk-ant-|platform.claude.com/keys/api-keys",
-    "google|Google Gemini|https://generativelanguage.googleapis.com/v1beta/openai|GEMINI_API_KEY|AIza|aistudio.google.com/apikey",
-    "xai|xAI|https://api.grok.com/v1|XAI_API_KEY|xai-|console.x.ai",
-    "deepseek|DeepSeek|https://api.deepseek.com|DEEPSEEK_API_KEY||platform.deepseek.com/api_keys",
-    "mistral|Mistral|https://api.mistral.ai/v1|MISTRAL_API_KEY||console.mistral.ai/api-keys",
+    "openai|OpenAI|https://api.openai.com/v1|OPENAI_API_KEY|sk-proj-|platform.openai.com/api-keys|gpt-6.2-sol",
+    "anthropic|Anthropic|https://api.anthropic.com/v1|ANTHROPIC_API_KEY|sk-ant-|platform.claude.com/keys/api-keys|",
+    "google|Google Gemini|https://generativelanguage.googleapis.com/v1beta/openai|GEMINI_API_KEY|AIza|aistudio.google.com/apikey|gemini-3.8-flash",
+    "xai|xAI|https://api.grok.com/v1|XAI_API_KEY|xai-|console.x.ai|grok-4.7",
+    "deepseek|DeepSeek|https://api.deepseek.com|DEEPSEEK_API_KEY||platform.deepseek.com/api_keys|deepseek-flash",
+    "mistral|Mistral|https://api.mistral.ai/v1|MISTRAL_API_KEY||console.mistral.ai/api-keys|mistral-large-latest",
     "chatgpt|ChatGPT||||",
-    "openrouter|OpenRouter|https://openrouter.ai/api/v1|OPENROUTER_API_KEY|sk-or-|openrouter.ai/settings/keys",
-    "groq|Groq|https://api.groq.com/openai/v1|GROQ_API_KEY|gsk_|console.groq.com/keys",
+    "openrouter|OpenRouter|https://openrouter.ai/api/v1|OPENROUTER_API_KEY|sk-or-|openrouter.ai/settings/keys|",
+    "groq|Groq|https://api.groq.com/openai/v1|GROQ_API_KEY|gsk_|console.groq.com/keys|openai/gpt-oss-120b",
     "ollama|Ollama|http://127.0.0.1:11434/v1|||",
     "lmstudio|LM Studio|http://127.0.0.1:1234/v1|||",
     "llamacpp|llama.cpp|http://127.0.0.1:8080/v1|||",
@@ -24,7 +24,8 @@ priv const BASE: u64 = 2
 priv const VARIABLE: u64 = 3
 priv const PREFIX: u64 = 4
 priv const PAGE: u64 = 5
-/// The gateway has models of the names before this one, so these count only when the config file has them.
+priv const MODEL: u64 = 6
+/// The gateway has models of the names before this one, so these count only when the config file has them or `detect` has found them.
 priv const OWN_NAMES: u64 = 6
 /// From here on they run on this computer. The list of /login shows two of them.
 priv const LOCAL: u64 = 9
@@ -108,7 +109,7 @@ pub fn name_of(c: app.config.Config, id: str) -> str {
     let at = id.find("/") ?? return ""
     let name: str = id[0..at].clone()
     let i = known_index(name)
-    if (i >= OWN_NAMES && i < KNOWN.len()) || has_entry(c, name) { name } else { "" }
+    if (i < KNOWN.len() && (i >= OWN_NAMES || is_found(c, i))) || has_entry(c, name) { name } else { "" }
 }
 
 pub fn has_entry(c: app.config.Config, name: str) -> bool { !c.providers.is_empty() && app.json.is_object(app.json.raw_at(c.providers, name)) }
@@ -129,9 +130,9 @@ priv fn own_names(c: app.config.Config) -> Vec<str> {
 /// Every provider worth asking for models: those of the config file, the local servers, and the known ones with a key.
 pub fn names(c: app.config.Config) -> Vec<str> needs { std.sys.Env } {
     let out = own_names(c)
-    for i in OWN_NAMES..KNOWN.len() {
+    for i in 0..KNOWN.len() {
         let name = known(i, 0)
-        if (i >= LOCAL || name == app.chatgpt.NAME || std.sys.Env.var_non_empty(known(i, VARIABLE)) is .Some(_)) && !out.contains(name) { out.push(name) }
+        if (i >= OWN_NAMES || is_found(c, i)) && (i >= LOCAL || name == app.chatgpt.NAME || std.sys.Env.var_non_empty(known(i, VARIABLE)) is .Some(_)) && !out.contains(name) { out.push(name) }
     }
     out
 }
@@ -175,6 +176,8 @@ pub fn route(c: app.config.Config, id: str) -> Route needs { std.sys.Fs, std.sys
     }
     let r = server(c, name)
     r.model = id[name.len() + 1..].clone()
+    // The gateway writes "claude-sonnet-5.6" where Anthropic has "claude-sonnet-5-6".
+    if r.base == known(1, BASE) { r.model = r.model.replace(".", "-") }
     r
 }
 
@@ -211,6 +214,54 @@ pub fn server(c: app.config.Config, name: str) -> Route needs { std.sys.Fs, std.
 pub fn variable(name: str) -> str needs { std.sys.Env } {
     let env = known(known_index(name), VARIABLE)
     if !env.is_empty() && std.sys.Env.var_non_empty(env) is .Some(_) { "$$$env" } else { "" }
+}
+
+priv fn is_found(c: app.config.Config, i: u64) -> bool { c.found >> i & 1 == 1 }
+
+/// For somebody who has set up nothing: takes the known providers with a key in the environment, and a model of the first. That is Anthropic,
+/// whose model is the default everywhere, and then the order of the list. One that the user has connected comes before all of them.
+pub fn detect(mut c: app.config.Config) needs { std.sys.Fs, std.sys.Env } {
+    let own = own_names(c)
+    c.chosen = !own.is_empty() || app.chatgpt.server().problem.is_empty()
+    let model = ""
+    for k in 0..LOCAL {
+        let i = if k < 2 { 1 - k } else { k }
+        let r = server(c, known(i, 0))
+        if !r.problem.is_empty() || r.base != known(i, BASE) || (if c.chosen { !own.contains(r.name) } else { is_foreign(i, r.key) }) { continue }
+        if !c.chosen { c.found |= 1 << i }
+        if model.is_empty() {
+            let id = known(i, MODEL)
+            // OpenRouter has the names of the gateway, and Anthropic nearly.
+            model = if !id.is_empty() { "${r.name}/$id" } else if i == 1 { c.model.replace(".", "-") } else { "${r.name}/${c.model}" }
+        }
+    }
+    if !model.is_empty() { c.model = model }
+}
+
+/// Whether the key in the environment is for another server: its first letters say so, or an address that is set next to it.
+priv fn is_foreign(i: u64, key: str) -> bool needs { std.sys.Env } {
+    let other = std.sys.Env.var_non_empty(known(i, VARIABLE).replace("_API_KEY", "_BASE_URL")) ?? ""
+    (owner("", key) is .Some(name) && name != known(i, 0)) || (!other.is_empty() && !known(i, BASE).starts_with(app.config.normalize_base(other) ?? "-"))
+}
+
+/// The variable whose key a provider gets although nobody has connected it, "" for the others.
+pub fn found_in(c: app.config.Config, name: str) -> str {
+    let i = known_index(name)
+    if is_found(c, i) && !has_entry(c, name) { known(i, VARIABLE) } else { "" }
+}
+
+/// What `detect` has chosen, "" when it had no choice. `change` is the command that takes another.
+pub fn notice(c: app.config.Config, change: str) -> str {
+    let name = name_of(c, c.model)
+    let env = found_in(c, name)
+    if c.chosen || env.is_empty() { "" } else { "Using ${title(name)} with the key in $env. $change changes that." }
+}
+
+/// For an error about the key of the model in use: whose it was and where it came from, "" when the user has set that up.
+pub fn refusal(c: app.config.Config, error: str) -> str {
+    let name = name_of(c, c.model)
+    let env = found_in(c, name)
+    if env.is_empty() || !error.contains(app.stream.BAD_KEY) { "" } else { "${title(name)}${app.stream.BAD_KEY} in $env." }
 }
 
 /// The known provider that a key belongs to by the name of its variable or by its first letters, "" for the gateway.

@@ -337,7 +337,10 @@ priv fn closest(name: str, options: [str]) -> str {
 /// What the command line says goes before the settings.
 @inline(never)
 pub fn choose(mut cfg: app.config.Config, args: Args) {
-    if !args.model.is_empty() { cfg.model = args.model.clone() }
+    if !args.model.is_empty() {
+        cfg.model = args.model.clone()
+        cfg.chosen = true
+    }
     if !args.effort.is_empty() { cfg.effort = args.effort.clone() }
     if args.mode is .Some(m) { cfg.mode = m }
 }
