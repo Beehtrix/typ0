@@ -1,7 +1,5 @@
-import { groovePlaying } from "./groove"
-
 // Up and down go to the previous or next section, and left and right then work that
-// section's tabs (BenchCharts listens for "blood-section"). The page rides one spring,
+// section's tabs (Home listens for "blood-section"). The page rides one spring,
 // so a second press mid-scroll carries on from the current speed.
 const rate = 13
 const gap = 70 // .bs-band's scroll margin
@@ -41,10 +39,7 @@ export function jumps() {
     if (e.key === "Tab") { tabbed = true; return }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
     const at = e.target instanceof HTMLElement || e.target instanceof SVGElement ? e.target : null
-    if (at?.closest("input,textarea")) return
-    if (document.querySelector(".bs-tools-trigger[aria-expanded=true]")) return
-    // Someone who tabbed to a control is steering it, except while the song is playing.
-    if (tabbed && !groovePlaying() && at?.closest("[role=slider],[role=radio],[role=img],svg [role=button],canvas[role=button],.draggable-star")) return
+    if (at?.closest("input,textarea,.term[data-big]")) return
     e.preventDefault()
     e.stopPropagation()
     if (e.repeat && performance.now()-pressed < 260) return
@@ -74,12 +69,4 @@ export function jumps() {
   addEventListener("touchstart", free, {passive:true})
   const onMotion = () => { if (still.matches && raf) { stop(); scrollTo({top:goal, behavior:"instant"}) } }
   still.addEventListener("change", onMotion)
-  return () => {
-    stop()
-    still.removeEventListener("change", onMotion)
-    removeEventListener("keydown", key, true)
-    removeEventListener("pointerdown", pointer, true)
-    removeEventListener("wheel", free)
-    removeEventListener("touchstart", free)
-  }
 }

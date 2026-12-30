@@ -1,0 +1,173 @@
+namespace landing
+
+priv struct Agent {
+    name: str
+    version: str
+    size: u64
+    start: f64
+    memory: f64
+}
+
+priv fn median(mut values: Vec<f64>, runs: u64) -> f64 fails { std.Malformed } {
+    if runs == 0 || values.len() != runs { fail std.Malformed { at: 0 } }
+    for n in values {
+        if !n.is_finite() || n <= 0.0 || n > 9_007_199_254_740_991.0 { fail std.Malformed { at: 0 } }
+    }
+    values.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    (values[(runs - 1) / 2] + values[runs / 2]) / 2.0
+}
+
+priv fn fixed(n: f64, digits: u64) -> str { std.text.fmt_f64_fixed(n, digits) }
+
+priv fn value(a: Agent, metric: u64) -> f64 {
+    match metric {
+        0 => a.size.to_f64()
+        1 => a.start
+        _ => a.memory
+    }
+}
+
+priv fn measure(a: Agent, metric: u64) -> str {
+    let n = value(a, metric)
+    if metric == 1 { return "${fixed(n, 1)} ms" }
+    if n < 1e6 { return "${fixed(n / 1000.0, 1)} KB" }
+    let digits: u64 = if n < 1e7 { 2 } else { 1 }
+    "${fixed(n / 1e6, digits)} MB"
+}
+
+priv fn results(agents: Vec<Agent>) -> str {
+    let html = """
+        <table aria-label="Coding agent benchmarks"><thead><tr><th scope="col">agent</th><th scope="col">on disk</th><th scope="col">startup</th><th scope="col">memory</th></tr></thead><tbody>
+        """
+    for a in agents {
+        html.push("<tr><th scope=\"row\">${a.name} <span>v${a.version}</span></th>")
+        for i in 0..3 { html.push("<td>${measure(a, i)}</td>") }
+        html.push("</tr>")
+    }
+    html.push("</tbody></table>")
+    html
+}
+
+priv fn chart_row(a: Agent, base: Agent, largest: Vec<f64>, first: bool) -> str {
+    let gains: Vec<str> = []
+    let widths: Vec<str> = []
+    let labels: Vec<str> = []
+    for i in 0..3 {
+        let ratio = value(a, i) / value(base, i)
+        let digits: u64 = if first || ratio >= 100.0 { 0 } else if ratio < 10.0 { 2 } else { 1 }
+        let gain = fixed(ratio, digits)
+        if digits == 0 && gain.len() > 3 && gain.len() <= 6 {
+            let at = gain.len() - 3
+            gain = "${gain[0..at]},${gain[at..gain.len()]}"
+        }
+        gains.push("$gain×")
+        widths.push("${fixed(value(a, i) * 100.0 / largest[i], 3)}%")
+        labels.push(measure(a, i))
+    }
+    let slug = std.text.ascii_lower_str(a.name).replace(" ", "")
+    let icon = if first { "./favicon.svg" } else { "./agents/$slug.svg" }
+    """
+        <div class="bs-row-text">
+          <span class="bs-lbl"><img src="$icon" loading="lazy" width="19" height="19" alt="">${a.name}</span>
+          <span class="bs-fb-wrap" aria-hidden="true"><span class="bs-fb-fill" data-widths="${widths[1]}|${widths[2]}" style="width:${widths[0]}"></span><span class="bs-fb-void"></span></span>
+          <span class="bs-cell-right bs-gain" data-values="${gains[1]}|${gains[2]}">${gains[0]}</span>
+          <span class="bs-cell-right bs-val-blood" data-values="${labels[1]}|${labels[2]}">${labels[0]}</span>
+          <span class="bs-cell-right bs-val-rival">${a.version}</span>
+        </div>
+        """
+}
+
+priv fn benchmarks(agents: Vec<Agent>, table: str) -> str {
+    let largest: Vec<f64> = [0.0, 0.0, 0.0]
+    for a in agents {
+        for i in 0..3 { largest[i] = std.num.max(largest[i], value(a, i)) }
+    }
+    let rows = ""
+    for i in 0..agents.len() { rows.push(chart_row(agents[i], agents[0], largest, i == 0)) }
+    let tabs = ""
+    for label in ["on disk", "first screen", "memory"] { tabs.push(tab(label, tabs.is_empty(), "")) }
+    """
+        <section id="bench" class="bs-band" aria-label="Coding agent benchmarks">
+          <div class="bs-rail">
+            <h2>benchmarks</h2>
+            <p aria-live="polite"><span class="bs-stamp bench-stamp" data-values="${measure(agents[0], 1)}|${measure(agents[0], 2)}">${measure(agents[0], 0)}</span>
+              <span data-values="to the first screen, including setup or sign-in.|of resident memory two seconds after the first screen. Child processes are excluded.">on disk. We count the native executable alone.</span></p>
+            <a class="bs-rail-link" href="./benchmarks/">how we measured ${arrow()}</a>
+          </div>
+          <div class="bs-body agent-charts">
+            <div class="bs-charts">
+              <div class="bs-charts-head"><div class="bs-chart-tabs" role="tablist" aria-label="Benchmark metric">$tabs</div></div>
+              <div class="bs-col-head"><span>agent</span><span></span><span class="bs-ch-right">vs ${agents[0].name}</span>
+                <span class="bs-ch-right" data-values="startup|memory">on disk</span><span class="bs-ch-right">version</span></div>
+              <div class="bs-rows-layer">$rows</div>
+              <div class="bs-foot"><span class="bs-foot-left">lower is better</span><a class="bs-foot-detail" href="./compare.json">raw data ${arrow()}</a></div>
+            </div>
+            <details class="bench-results"><summary>all measurements</summary>$table</details>
+          </div>
+        </section>
+        """
+}
+
+priv fn squares(bytes: u64) -> u64 { (bytes + 8191) / 8192 }
+
+priv fn scale(agents: Vec<Agent>) -> str {
+    let tabs = ""
+    let initial = ""
+    let mine = agents[0].size
+    for i in 1..(agents.len() + 2) {
+        let title = if i == agents.len() { "floppy" } else if i > agents.len() { "node" } else { agents[i].name.clone() }
+        // Node 24.14.1, macOS arm64.
+        let bytes: u64 = if i == agents.len() { 1_474_560 } else if i > agents.len() { 119_168_512 } else { agents[i].size }
+        let note = if i == agents.len() { "of a floppy disk." } else if i > agents.len() { "of Node.js alone." } else { "of the $title binary." }
+        let pct = mine.to_f64() * 100.0 / bytes.to_f64()
+        let share = fixed(pct, if pct < 1.0 { 2 } else { 1 })
+        if i == 1 { initial = "<span class=\"bs-stamp speed-stamp\">$share%</span> <span>$note</span>" }
+        tabs.push(tab(title, i == 1, " data-count=\"${squares(bytes)}\" data-note=\"$note\" data-share=\"$share%\""))
+    }
+    """
+        <section id="scale" class="bs-band" aria-label="Size to scale">
+          <div class="bs-rail"><h2>to scale</h2><p aria-live="polite">$initial</p></div>
+          <div class="bs-body">
+            <div class="bs-chart-tabs" role="tablist" aria-label="Compare with">$tabs</div>
+            <p class="try scale-key">each square is 8 KiB. red marks ${agents[0].name}.</p>
+            <canvas data-mine="${squares(mine)}" class="scale-field" role="img" aria-label="${squares(mine)} red squares out of ${squares(agents[1].size)} for ${agents[1].name}"></canvas>
+          </div>
+        </section>
+        """
+}
+
+priv fn report(agents: Vec<Agent>, cpu: str, runs: u64, site: str, repo: str, table: str) -> str {
+    let name = agents[0].name.clone()
+    let title = "Terminal coding agent benchmarks | $name vs "
+    for i in 1..agents.len() {
+        if i > 1 { title.push(", ") }
+        title.push(agents[i].name)
+    }
+    let description = "Compare executable size, time to first screen and resident memory for ${agents.len()} terminal coding agents on $cpu. Includes raw samples and a reproducible test."
+    """
+        <!doctype html><html lang="en"><head>
+        <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>$title</title><meta name="description" content="$description">
+        <link rel="canonical" href="$site/benchmarks/"><link rel="icon" href="../favicon.svg">
+        <meta property="og:title" content="$title"><meta property="og:description" content="$description">
+        <meta property="og:url" content="$site/benchmarks/">
+        <!-- styles -->
+        </head><body>
+        <main class="blood-sheet report">
+          <a href="../">← $name</a>
+          <h1>Terminal coding agent <span>benchmarks</span></h1>
+          <p>On $cpu, $name ${agents[0].version} took ${measure(agents[0], 0)} on disk, showed its first screen in ${measure(agents[0], 1)} and used ${measure(agents[0], 2)} of resident memory two seconds later.</p>
+          <div class="bench-results">$table</div>
+          <h2>What does startup measure?</h2>
+          <p>We timed each CLI from process launch to its first recognizable screen. Setup and sign-in screens count. We sent no prompts. Model speed and coding quality were outside the scope of this test.</p>
+          <h2>How were the results collected?</h2>
+          <p>Each executable ran once to warm the cache, then $runs times in shuffled order on macOS. Each launch used an empty home and working directory. The table shows median startup time and median main-process RSS. Disk size counts only the native executable. Helpers, child processes and additional assets are excluded.</p>
+          <nav aria-label="Benchmark resources">
+            <a href="../#bench">Interactive charts</a>
+            <a href="../compare.json">Raw samples</a>
+            <a href="$repo/blob/HEAD/site/README.md#benchmarks">Reproduce this run ↗</a>
+            <a href="../#try">Try $name →</a>
+          </nav>
+        </main></body></html>
+        """
+}

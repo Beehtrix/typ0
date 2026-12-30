@@ -1,0 +1,79 @@
+namespace landing
+
+// Short excerpts from src/tui.blood and src/sys.blood.
+priv fn source(repo: str) -> str {
+    let loop_code = """
+        while !ui.quit {
+            let ev = app.sys.C.wait(app_timeout(ui, now))
+            if (ev & app.sys.EV_STDIN) != 0 {
+                app_read_keys(mut ui, mut keys)
+            }
+            ui.a.poll(mut events)
+            app_handle_events(mut ui, move events, now)
+            if app_should_paint(ui, now) { app_draw(mut ui, now) }
+        }
+        """
+    let kernel = """
+        pub extern service C {
+            fn wait(timeout_ms: i32) -> u32 = "sys_wait";
+            fn stdin_read(mut out: [u8]) -> i64 = "sys_stdin_read";
+            fn stdout_write(data: [u8]) -> i32 = "sys_stdout_write";
+            fn net_open(url: [u8], headers: [u8], body: [u8]) -> i32 = "sys_net_open";
+            fn net_read(h: i32, mut out: [u8]) -> i64 = "sys_net_read";
+            fn proc_spawn(cmd: [u8], cwd: [u8]) -> i32 = "sys_proc_spawn";
+        }
+        """
+    let tabs = tab("loop", true, "")
+    tabs.push(tab("kernel", false, ""))
+    """
+        <section id="loop" class="bs-band" aria-label="How it works">
+          <div class="bs-rail"><h2>one loop</h2><p>one thread. it waits, reads and draws.</p>
+            <a class="bs-rail-link" href="$repo/tree/HEAD/src">src ${arrow()}</a></div>
+          <div class="bs-body">
+            <div class="bs-chart-tabs" role="tablist" aria-label="Source">$tabs</div>
+            <div class="ink-pages">
+              <div class="ink-scene home-source">${highlight(loop_code, "wait")}</div>
+              <div class="ink-scene home-source" inert>${highlight(kernel, "extern")}</div>
+            </div>
+          </div>
+        </section>
+        """
+}
+
+priv fn word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+priv fn highlight(code: str, mark: str) -> str {
+    let html = ""
+    for line in code.lines() {
+        html.push("<code class=\"source-row source-text\">")
+        let i: u64 = 0
+        while i < line.len() {
+            let start = i
+            let c = line.byte(i)
+            i += 1
+            if c == '"' {
+                while i < line.len() && line.byte(i) != '"' { i += 1 }
+                if i < line.len() { i += 1 }
+            } else if word(c) {
+                while i < line.len() && word(line.byte(i)) { i += 1 }
+            } else {
+                while i < line.len() && !line.is_char_boundary(i) { i += 1 }
+            }
+            let token = line[start..i].clone()
+            let role = match token {
+                "pub" | "fn" | "service" | "if" | "while" | "let" | "move" | "mut" => "k"
+                "C" | "EV_STDIN" | "u8" | "i32" | "i64" | "u32" => "t"
+                "0" => "n"
+                " " | "!" => ""
+                _ => if c == '"' { "s" } else if !word(c) { "p" } else if i < line.len() && line.byte(i) == '(' { "f" } else { "" }
+            }
+            if token == mark { html.push("<mark>$mark</mark>") }
+            else if role.is_empty() { html.push(token) }
+            else { html.push("<span class=\"tk-$role\">${escape(token)}</span>") }
+        }
+        html.push("</code>")
+    }
+    html
+}

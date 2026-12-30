@@ -83,8 +83,9 @@
   .rd-page .hero-copy .hero-title { font-size:18.75cqi; line-height:1.04; margin:.15em 0 .3em }
   .rd-page .hero-title span { display:block }
   .rd-page .hero-actions .bs-install-inline { font-size:clamp(12px,3vw,14px) }
+  .rd-page .hero-actions .bs-install-inline button.start-command { font:inherit }
   .rd-page .start-command .bs-copy { position:absolute; right:1em; bottom:1em }
-  .rd-page .start-line:last-child { padding-right:5ch }
+  .rd-page .start-line { padding-right:5ch }
   .rd-page .bs-hero .wave a { padding:.48em .6em }
 }
 @media (max-width:510px) {
@@ -104,7 +105,6 @@
 .rd-page .term-size { appearance:none; background:none; padding:0; font:inherit; color:#8a8a8a; justify-self:end; cursor:pointer }
 .rd-page .term-size:hover { color:#fff }
 .term-screen { height:432px; margin:14px 8px 12px 16px; overflow:hidden }
-.term-screen > pre { margin:0; color:#8a8a8a; font-family:"Open Mono", monospace; white-space:pre-wrap }
 .term .xterm { height:100% }
 .term .xterm-viewport, .term .xterm-scrollable-element { background:transparent !important }
 .term[data-big] { position:fixed; inset:0; z-index:60; border-radius:0; display:flex; flex-direction:column }
@@ -130,7 +130,7 @@
   .scale-field { height:280px }
   }
 
-/* TYP0 at rest. Pointing at it, focusing it or tapping it lets the rest of BLOOD TYPE 0 in. */
+/* The wordmark at rest. Pointing at it, focusing it or tapping it lets the rest of BLOOD TYPE 0 in. */
 .rd-page .bs-lockup { width:fit-content; outline:none }
 .rd-page .lockup-zero { height:var(--bs-cap); margin:0 }
 .lockup-drop { height:var(--bs-cap); margin-right:calc(var(--bs-cap) * .2); color:var(--bs-red); filter:url(#bs-ink) }
@@ -139,8 +139,7 @@
 @media (prefers-reduced-motion:reduce) { .lockup-hidden { transition:none } }
 
 .rd-page .bench-stamp { display:inline-block; line-height:1.25; margin-right:.3ch }
-.rd-page .bench-stamp .bn { line-height:1.25; overflow:visible clip }
-.rd-page .agent-charts :is(.bs-col-head,.bs-bar-anchor,.bs-row-text) {
+.rd-page .agent-charts :is(.bs-col-head,.bs-row-text) {
   grid-template-columns:15ch minmax(0,1fr) 8ch 12ch 8ch; gap:0 2ch;
 }
 .rd-page .agent-charts .bs-charts-head { height:auto }
@@ -165,8 +164,8 @@
 .bench-results tbody tr { box-shadow:inset 0 1px #292525 }
 .bench-results tbody tr:first-child { color:#ff5367 }
 @media (min-width:641px) and (max-width:800px) {
-  .rd-page .agent-charts :is(.bs-col-head,.bs-bar-anchor,.bs-row-text) { grid-template-columns:15ch minmax(0,1fr) 8ch 12ch; column-gap:1ch }
-  .rd-page .agent-charts :is(.bs-col-head,.bs-bar-anchor,.bs-row-text) > :nth-child(5) { display:none }
+  .rd-page .agent-charts :is(.bs-col-head,.bs-row-text) { grid-template-columns:15ch minmax(0,1fr) 8ch 12ch; column-gap:1ch }
+  .rd-page .agent-charts :is(.bs-col-head,.bs-row-text) > :nth-child(5) { display:none }
   .rd-page .agent-charts :is(.bs-col-head,.bs-row-text) > :nth-child(4) { display:flex }
 }
 @media (max-width:640px) {
@@ -176,8 +175,6 @@
   }
   .rd-page .agent-charts .bs-col-head > :nth-child(4) { display:flex; grid-area:val }
   .rd-page .agent-charts .bs-row-text { grid-template-areas:"lbl gain val" "bar bar bar" }
-  .rd-page .agent-charts .bs-bar-anchor { display:block }
-  .rd-page .agent-charts .bs-bar-anchor > :not(.bs-canvas-layer) { display:none }
   .rd-page .agent-charts .bs-lbl { gap:.6ch }
   .rd-page .agent-charts :is(.bs-row-text,.bs-col-head) > :nth-child(5) { display:none }
   .rd-page .bench-results table { font-size:clamp(11px,2.96vw,14px) }
@@ -235,3 +232,38 @@
 .report a:hover { color:#fff3e9; text-decoration:underline }
 .report nav { display:flex; flex-wrap:wrap; gap:.8em 2em; margin-top:2.5em; box-shadow:0 -1px #383333; padding-top:1.4em }
 .report .bench-results { margin-block:2.5em; font-size:clamp(11px,2.9vw,16px); overflow-x:auto }
+
+.bs-corner-btn[data-muted] .audible, .bs-corner-btn:not([data-muted]) .silent { display:none }
+.rd-page .launch, .rd-page .sample { appearance:none; background:none; font:inherit; padding:0; color:#fff3e9; cursor:pointer }
+.rd-page .sample:enabled { text-decoration:underline; text-decoration-color:#85404b; text-underline-offset:.22em }
+.rd-page .sample:disabled { cursor:text }
+.rd-page .sample:enabled:hover { color:#ff5367 }
+.rd-page .launch {
+  display:flex; flex-direction:column; align-items:start; justify-content:end; gap:1.2em;
+  width:100%; height:100%; padding-bottom:2em; color:#aaa5a5; text-align:left;
+}
+.launch .prompt { color:#ff5367 }
+.launch:hover .prompt { color:#fff3e9 }
+.rd-page [role=tab]::after {
+  content:""; position:absolute; inset:auto 0 -1px; height:1px; background:#505050;
+}
+.rd-page [role=tab][aria-selected=true]::after { background:var(--bs-red); height:3px; bottom:-2px; filter:url(#bs-stamp-ink) }
+.rd-page [role=tab]:focus-visible { outline:1px solid #ff5367; outline-offset:3px }
+.bs-foot-left { font-style:italic }
+@media (prefers-reduced-motion:no-preference) {
+  .bs-fb-fill { transition:width .45s cubic-bezier(.2,.8,.2,1) }
+  .rd-page [role=tab][aria-selected=true]::after { animation:print-tab .22s ease-out }
+  @keyframes print-tab { from { transform:scaleX(.1) } }
+}
+@media (max-width:760px) {
+  .rd-page .bs-wide-main .home-source { font-size:clamp(12px,3.35vw,14px) }
+}
+@media (max-width:640px) {
+  .rd-page .agent-charts .bs-row-text { min-height:56px }
+  .rd-page .agent-charts .bs-fb-wrap { height:10px }
+}
+
+.rd-page .start-command .bs-copy[data-copied] {
+  background:var(--bs-red); color:var(--bs-ground); font-weight:700; transform:rotate(-2deg);
+  padding:0 .3ch; filter:url(#bs-stamp-ink);
+}

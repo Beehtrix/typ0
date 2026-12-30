@@ -1,0 +1,71 @@
+namespace landing
+
+@derive(std.Json)
+priv struct Sample {
+    name: str
+    version: str
+    bytes: u64
+    @std.Json(rename: "screenMs")
+    screen: Vec<f64>
+    @std.Json(rename: "rssBytes")
+    rss: Vec<f64>
+}
+
+@derive(std.Json)
+priv struct Input {
+    name: str
+    version: str
+    stars: u64
+    cpu: str
+    agents: Vec<Sample>
+}
+
+@derive(std.Json)
+priv struct Pages {
+    home: str
+    report: str
+    ink: str
+    brand: str
+    preview: str
+    site: str
+    repo: str
+}
+
+@export("render")
+pub fn render(input: [u8], mut output: [u8]) -> u32 {
+    let text = std.bytes.to_str(input) ?? return 0
+    let data = std.json.decode<Input>(text) ?? return 0
+    let pages = build(move data) ?? return 0
+    let json = std.json.encode(pages)
+    if json.len() > output.len() { return 0 }
+    std.slice.copy_from(mut output, json).to_u32()
+}
+
+priv fn escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+priv fn build(move data: Input) -> Pages fails { std.Malformed } {
+    let agents: Vec<Agent> = []
+    if data.agents.len() < 2 || data.agents[0].name != data.name { fail std.Malformed { at: 0 } }
+    let runs = data.agents[0].screen.len()
+    for sample in mut data.agents {
+        if sample.name.is_empty() || sample.version.is_empty() || sample.bytes == 0 || sample.bytes > 9_007_199_254_740_991 { fail std.Malformed { at: 0 } }
+        let start = median(mut sample.screen, runs)?
+        let memory = median(mut sample.rss, runs)?
+        agents.push(Agent { name: escape(sample.name), version: escape(sample.version), size: sample.bytes, start, memory })
+    }
+    let name = escape(data.name)
+    let site = "https://$name.sh"
+    let repo = "https://github.com/galfrevn/$name"
+    let table = results(agents)
+    Pages {
+        home: home(agents[0], agents, escape(data.version), data.stars, site, repo, table)
+        report: report(agents, escape(data.cpu), runs, site, repo, table)
+        ink: ink()
+        brand: brand(name)
+        preview: preview(name)
+        site
+        repo
+    }
+}
