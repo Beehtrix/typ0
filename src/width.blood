@@ -148,11 +148,12 @@ priv fn glyph(s: str, at: u64, n: u64, b: u8) -> (u64, u64) {
     (st.0 - at, st.1)
 }
 
-/// Where the character at `at` ends, with all that joins it, and its cells.
+/// Where the character at `at` ends, with all that joins it, and its cells: a tab shows as four spaces.
 @overflow(wrap)
 pub fn step(s: str, at: u64) -> (u64, u64) {
     let n: u64 = s.len()
     if at >= n { return (n, 0) }
+    if s.byte(at) == '\t' { return (at + 1, 4) }
     let st = glyph(s, at, n, s.byte(at))
     let end = at + st.0
     if st.0 == 1 && st.1 == 1 && end < n && s.byte(end) >= 0x80 {
@@ -340,7 +341,7 @@ priv fn Wrapped.word(mut w: Wrapped, s: str, from: u64, end: u64) {
 }
 
 /// Word-wraps a styled text to `max` cells. Styles open at a break are closed and reopened. Words longer than
-/// `max` are split. `first` starts row one and `rest` every other row; both count toward `max`.
+/// `max` are split, and a tab is four spaces. `first` starts row one and `rest` every other row; both count toward `max`.
 @overflow(wrap)
 pub fn wrap(s: str, max: u64, first: str, rest: str) -> Vec<str> {
     let w = Wrapped {
@@ -362,7 +363,7 @@ pub fn wrap(s: str, max: u64, first: str, rest: str) -> Vec<str> {
             i = esc_end(s, i)
             continue
         }
-        if b != ' ' && b != '\n' {
+        if b != ' ' && b != '\n' && b != '\t' {
             // Plain ASCII goes in whole runs.
             let j = i
             while j < n && s.byte(j) > ' ' && s.byte(j) < 0x7f { j += 1 }
@@ -379,12 +380,13 @@ pub fn wrap(s: str, max: u64, first: str, rest: str) -> Vec<str> {
             w.word(s, from, i)
             word_cells = 0
         }
+        let blanks: u64 = if b == '\t' { 4 } else { 1 }
         if b == '\n' {
             w.spaces(gap)
             gap = 0
             w.end_row()
             indent = true
-        } else if indent { w.spaces(1) } else { gap += 1 }
+        } else if indent { w.spaces(blanks) } else { gap += blanks }
         i += 1
         from = i
     }

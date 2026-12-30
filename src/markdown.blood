@@ -5,7 +5,10 @@ namespace app.markdown
 @derive(Copy, Eq) priv enum Kind { Text, Fence, Heading, Rule, List, Quote, Table }
 
 /// Renders a complete text. Rows are indented two cells and never wider than `cols`.
-pub fn render(md: str, cols: u64) -> Vec<str> { block_rows(md, cols) }
+pub fn render(md: str, cols: u64) -> Vec<str> { block_rows(untab(md), cols) }
+
+/// A tab counts as four spaces from the start, so that indents, columns and rows are measured as they show.
+priv fn untab(s: str) -> str { s.replace("\t", "    ") }
 
 @inline(never)
 @overflow(wrap)
@@ -266,7 +269,7 @@ priv fn parse_item(line: view str) -> Item {
     while byte_at(line, i) >= '0' && byte_at(line, i) <= '9' { i += 1 }
     let digits = i - indent
     if digits > 9 || !is_in(byte_at(line, i), if digits > 0 { ".)" } else { "-*+" }) || !is_ws(byte_at(line, i + 1)) { return Item { indent } }
-    let it = Item { indent, number: if digits > 0 { digits + 1 } else { 0 }, sign: if digits > 0 { 0 } else { 3 }, text: i + 2 }
+    let it = Item { indent, number: if digits > 0 { digits + 1 } else { 0 }, sign: if digits > 0 { 0 } else { 3 }, text: i + 1 + leading_spaces(line[i + 1..]) }
     let box = it.text
     if byte_at(line, box) == '[' && byte_at(line, box + 2) == ']' && (line.len() == box + 3 || line.byte(box + 3) == ' ') {
         let c = line.byte(box + 1)
@@ -1011,7 +1014,7 @@ priv fn live_advance(mut l: Live) {
 }
 
 pub fn Live.push(mut l: Live, text: str) {
-    l.md.push(text)
+    l.md.push(untab(text))
     if l.long { live_advance(mut l) }
 }
 

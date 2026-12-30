@@ -507,6 +507,36 @@ static void clusters(void) {
     close_session(pid, fd);
 }
 
+/* A tab is four spaces on the screen, and stays a tab for the model and in what /copy takes. */
+static void tabs(void) {
+    static char wide[128];
+    int fd;
+    first_reply = last_reply = EVENT("{\"content\":\"a\\tb\\n\\n```makefile\\nall: a.c\\n\\tcc -o a a.c\\n\"}", "}]}")
+                               EVENT("{\"content\":\"\\ttouch a\\n```\\n\\nfinished.\"}", "}]}") FINISH("stop");
+    pause_ms = 500;
+    pid_t pid = open_session("tabs", "mkdir bin; printf '#!/bin/sh\\ncat > copied\\n' > bin/pbcopy; chmod +x bin/pbcopy; export PATH=\"$PWD/bin:$PATH\"; ", &fd);
+    with_escapes = 1;
+    snprintf(wide, sizeof wide, "\33[200~%095d\t\33[201~", 0);
+    type(fd, wide);
+    check(shows(fd, "\33[7G", 5), "a tab that does not fit the row starts the next one", seen);
+    type(fd, "\25");
+    check(shows(fd, "\33[3G", 5), "ctrl+u clears the line", seen);
+    type(fd, "\33[200~c\td\33[201~");
+    check(shows(fd, "\33[9G", 5) && strstr(seen, "c    d"), "a tab in the composer shows, with the cursor behind what follows it", seen);
+    type(fd, "\33[D\33[D");
+    check(shows(fd, "\33[4G", 5), "left goes over a tab in one step", seen);
+    with_escapes = 0;
+    type(fd, "\r");
+    check(shows(fd, "      cc -o a a.c", 20) && !strstr(seen, "finished."), "a makefile keeps its indents while it arrives", seen);
+    check(strstr(seen, "c    d") && strstr(seen, "a    b"), "so do the prompt and the text above", seen);
+    check(shows(fd, "finished.", 20) && strstr(seen, "      touch a"), "and when all of it is there", seen);
+    check(strstr(last_request, "c\\td") != NULL, "the model gets the tab", last_request);
+    usleep(1500000); /* until the last events are over */
+    type(fd, "/copy\r");
+    check(shows(fd, "Copied", 10) && !strncmp(file("tabs/copied"), "a\tb\n", 4) && strstr(file("tabs/copied"), "\n\tcc -o a a.c\n\ttouch a\n"), "/copy takes the tabs", file("tabs/copied"));
+    close_session(pid, fd);
+}
+
 static void page(void) {
     char calls[1024];
     snprintf(calls, sizeof calls, CALL("0", "fetch", "{\\\"url\\\":\\\"http://127.0.0.1:%d/page\\\"}") FINISH("tool_calls"), port);
@@ -1721,7 +1751,7 @@ static const struct {
     {"wire", wire},
     {"hostile", hostile},
 #endif
-    {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"clusters", clusters}, {"paste", paste}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
+    {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"clusters", clusters}, {"tabs", tabs}, {"paste", paste}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
     {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"loops", loops}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"messages", messages}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"rules", rules}, {"hooks", hooks}, {"back", back}, {"thoughts", thoughts}, {"reviews", reviews}, {"fitting", fitting}, {"again", again}, {"budget", budget},
     {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},

@@ -506,7 +506,8 @@ pub fn Composer.view(c: Composer, cols: u64, max_rows: u64) -> View {
     if up { rows.push(app.style.paint(app.style.DIM, "↑ $first more")) }
     for i in first..std.num.min(lay.spans.len(), first + cap) {
         let sp = lay.spans[i]
-        let text = app.text.clean(c.text[sp.start..sp.end], "")
+        let text: str = c.text[sp.start..sp.end].clone()
+        text = app.text.clean(text.replace("\t", "    "), "")
         if hidden { text = std.text.repeat("*", app.width.cells(text)) }
         rows.push("${app.style.paint(app.style.BLOOD, RAIL)} $text")
     }
