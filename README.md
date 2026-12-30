@@ -103,21 +103,21 @@ Use `typ0 commit` to generate a commit message and commit staged changes. Run `t
 
 ## Benchmarks
 
-We tested six terminal coding agents on macOS. Our build had the smallest executable and reached the first screen in **6.5 ms**, the fastest in the group.
+We measured six terminal coding agents on macOS. Our build was the smallest, reached the first screen fastest and used the least resident memory after two seconds.
 
 <details>
 <summary>Compare size, startup time and memory use</summary>
 
 | Agent | Version | Executable | First screen | RSS after 2 s |
 | --- | --- | ---: | ---: | ---: |
-| **typ0** | **0.2.1** | **299.8 KB** | **6.5 ms** | **2.36 MB** |
-| fx | 0.0.21 | 7.91 MB | 12.9 ms | 26.1 MB |
-| Pi | 1.12.0 | 103.9 MB | 310.7 ms | 117.3 MB |
-| OpenCode | 2.4.5 | 235.8 MB | 1489.7 ms | 241.5 MB |
-| Codex | 0.174.0 | 279.1 MB | 95.6 ms | 80.1 MB |
-| Claude Code | 2.1.358 | 339.7 MB | 104.9 ms | 113.5 MB |
+| **typ0** | **0.2.9** | **336.3 KB** | **6.54 ms** | **2.20 MB** |
+| fx | 0.0.21 | 7.91 MB | 13.98 ms | 26.5 MB |
+| Pi | 1.12.0 | 103.9 MB | 343.89 ms | 117.0 MB |
+| OpenCode | 2.4.5 | 235.8 MB | 1705.86 ms | 234.2 MB |
+| Codex | 0.174.0 | 279.1 MB | 195.71 ms | 79.8 MB |
+| Claude Code | 2.1.358 | 339.7 MB | 112.75 ms | 113.8 MB |
 
-Time and memory are medians of 11 launches with fresh profiles on an Apple M3 Pro running macOS. Measurements cover the native executable and main process only. Setup screens count. No prompts were sent.
+Time and memory are medians of 11 shuffled launches per agent on an Apple M3 Pro with fresh profiles and warm executable caches. Docker workloads were running during the test. Setup screens count. Memory covers the main process only. This test sent no prompts.
 
 </details>
 
