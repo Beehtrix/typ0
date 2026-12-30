@@ -121,11 +121,12 @@ priv fn cluster_at(s: str, at: u64, n: u64) -> (u64, u64) {
         let c = e.c
         if c == 0x200D {
             mut_i += l
-            if mut_i < n {
+            // ASCII never joins, so a line break or an escape behind it stays one.
+            if mut_i < n && mut_w > 0 && s.byte(mut_i) >= 0x80 {
                 let e2 = std.text.decode_char_bounded(s, mut_i, n)
                 let l2: u64 = if e2.len == 0 { 1 } else { e2.len }
                 mut_i += l2
-                if mut_w > 0 { mut_w = 2 }
+                mut_w = 2
             }
             continue
         }
@@ -145,6 +146,21 @@ priv fn glyph(s: str, at: u64, n: u64, b: u8) -> (u64, u64) {
     }
     let st = cluster_at(s, at, n)
     (st.0 - at, st.1)
+}
+
+/// Where the character at `at` ends, with all that joins it, and its cells.
+@overflow(wrap)
+pub fn step(s: str, at: u64) -> (u64, u64) {
+    let n: u64 = s.len()
+    if at >= n { return (n, 0) }
+    let st = glyph(s, at, n, s.byte(at))
+    let end = at + st.0
+    if st.0 == 1 && st.1 == 1 && end < n && s.byte(end) >= 0x80 {
+        // Marks behind an ASCII letter are its own.
+        let marks = cluster_at(s, end, n)
+        if marks.1 == 0 { end = marks.0 }
+    }
+    (end, st.1)
 }
 
 /// Cells of a styled text.

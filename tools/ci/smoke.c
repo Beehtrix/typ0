@@ -466,6 +466,47 @@ static void paste(void) {
     close_session(pid, fd);
 }
 
+/* What reads as one character is one step of the cursor, one Backspace and one Delete, however many code points it has. */
+static void clusters(void) {
+    static const struct { const char *text; int cells; } ONES[] = {{"👨\342\200\215👩\342\200\215👧", 2}, {"🇦🇷", 2}, {"👍🏽", 2}, {"❤\357\270\217", 2}, {"e\314\201", 1}};
+    int fd;
+    char typed[64], column[16], what[96];
+    first_reply = last_reply = ANSWER;
+    pid_t pid = open_session("clusters", "", &fd);
+    with_escapes = 1;
+    for (size_t i = 0; i < sizeof ONES / sizeof *ONES; i++) {
+        const char *one = ONES[i].text;
+        snprintf(typed, sizeof typed, "a%sb", one);
+        snprintf(column, sizeof column, "\33[%dG", 5 + ONES[i].cells);
+        snprintf(what, sizeof what, "%s takes %d cells in the composer", one, ONES[i].cells);
+        type(fd, typed);
+        check(shows(fd, column, 5), what, seen);
+        type(fd, "\33[D\33[D");
+        snprintf(what, sizeof what, "left goes over %s in one step", one);
+        check(shows(fd, "\33[4G", 5), what, seen);
+        type(fd, "\33[C");
+        snprintf(column, sizeof column, "\33[%dG", 4 + ONES[i].cells);
+        snprintf(what, sizeof what, "right goes over %s in one step", one);
+        check(shows(fd, column, 5), what, seen);
+        type(fd, "\177");
+        snprintf(what, sizeof what, "backspace takes all of %s", one);
+        check(shows(fd, "\33[4G", 5) && strstr(seen, "ab"), what, seen);
+        type(fd, one);
+        check(shows(fd, column, 5), "it is there again", seen);
+        type(fd, "\33[D\33[3~\5");
+        snprintf(what, sizeof what, "delete takes all of %s", one);
+        check(shows(fd, "\33[5G", 5) && strstr(seen, "ab"), what, seen);
+        type(fd, "\25");
+        check(shows(fd, "\33[3G", 5), "ctrl+u clears the line", seen);
+    }
+    for (int i = 0; i < 50; i++) type(fd, "👍🏽");
+    check(shows(fd, "\33[5G", 5), "49 of two cells fill a row of 98, and the next one starts a row", seen);
+    with_escapes = 0;
+    type(fd, "\r");
+    check(shows(fd, "finished.", 20) && strstr(last_request, "👍🏽👍🏽"), "the model gets them as they were typed", last_request);
+    close_session(pid, fd);
+}
+
 static void page(void) {
     char calls[1024];
     snprintf(calls, sizeof calls, CALL("0", "fetch", "{\\\"url\\\":\\\"http://127.0.0.1:%d/page\\\"}") FINISH("tool_calls"), port);
@@ -1680,7 +1721,7 @@ static const struct {
     {"wire", wire},
     {"hostile", hostile},
 #endif
-    {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"paste", paste}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
+    {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"clusters", clusters}, {"paste", paste}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
     {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"loops", loops}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"messages", messages}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"rules", rules}, {"hooks", hooks}, {"back", back}, {"thoughts", thoughts}, {"reviews", reviews}, {"fitting", fitting}, {"again", again}, {"budget", budget},
     {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},

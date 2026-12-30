@@ -39,27 +39,23 @@ priv fn clamp_at(s: str, at: u64) -> u64 {
     std.text.floor_char_boundary(s, at)
 }
 
+/// The bytes of the character at `at` with all that joins it.
 @overflow(wrap)
-priv fn char_len(s: str, at: u64) -> u64 {
-    if at >= s.len() { return 0 }
-    let n = std.text.scalar_len(s.byte(at))
-    if at + n > s.len() { s.len() - at } else { n }
-}
+priv fn char_len(s: str, at: u64) -> u64 { app.width.step(s, at).0 - at }
 
 @overflow(wrap)
-priv fn next_char(s: str, at: u64) -> u64 {
-    let i = clamp_at(s, at)
-    if i >= s.len() { return s.len() }
-    i + char_len(s, i)
-}
+priv fn next_char(s: str, at: u64) -> u64 { at + char_len(s, at) }
 
+/// Goes forward through the line, since only that tells which flags are a pair.
 @overflow(wrap)
 priv fn prev_char(s: str, at: u64) -> u64 {
-    let i = clamp_at(s, at)
-    if i == 0 { return 0 }
-    let j = i - 1
-    while j > 0 && (s.byte(j) & 0xC0) == 0x80 { j -= 1 }
-    j
+    let i = line_edge(s, at, false)
+    let last = at.saturating_sub(1)
+    while i < at {
+        last = i
+        i = next_char(s, i)
+    }
+    last
 }
 
 @overflow(wrap)
@@ -72,23 +68,23 @@ priv fn is_word_at(s: str, at: u64) -> bool {
 
 @overflow(wrap)
 priv fn word_edge(s: str, at: u64, right: bool) -> u64 {
-    let i = clamp_at(s, at)
+    let i = at
     if right {
         while i < s.len() && !is_word_at(s, i) { i = next_char(s, i) }
         while i < s.len() && is_word_at(s, i) { i = next_char(s, i) }
         return i
     }
-    while i > 0 {
-        let p = prev_char(s, i)
-        if is_word_at(s, p) { break }
-        i = p
+    // The last word that begins before `at`.
+    let edge: u64 = 0
+    let inside = false
+    i = 0
+    while i < at {
+        let now = is_word_at(s, i)
+        if now && !inside { edge = i }
+        inside = now
+        i = next_char(s, i)
     }
-    while i > 0 {
-        let p = prev_char(s, i)
-        if !is_word_at(s, p) { break }
-        i = p
-    }
-    i
+    edge
 }
 
 @overflow(wrap)
@@ -208,10 +204,10 @@ priv fn cell_scan(s: str, from: u64, to: u64, want: u64, offset: bool) -> u64 {
     let i = from
     let n: u64 = 0
     while i < lim {
-        let w = app.width.char_cells(std.text.scalar_at(s, i))
+        let (end, w) = app.width.step(s, i)
         if offset && n + w > want { return i }
         n += w
-        i += char_len(s, i)
+        i = end
     }
     if offset { i } else { n }
 }
@@ -226,15 +222,14 @@ priv fn make_layout(c: Composer, cols: u64) -> Layout {
         let row_start = i
         let used: u64 = 0
         while i < s.len() && s.byte(i) != '\n' {
-            let n = char_len(s, i)
-            let w = app.width.char_cells(std.text.scalar_at(s, i))
+            let (end, w) = app.width.step(s, i)
             if width > 0 && used > 0 && used + w > width {
                 spans.push(Span { start: row_start, end: i })
                 row_start = i
                 used = 0
             }
             used += w
-            i += n
+            i = end
         }
         spans.push(Span { start: row_start, end: i })
         if i < s.len() && s.byte(i) == '\n' {
