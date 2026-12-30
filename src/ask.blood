@@ -17,7 +17,7 @@ priv const PRICES_MS: u64 = 2000
 /// A task of this many bytes has requirements that are easy to miss; one that is much longer is not repeated.
 priv const LONG_TASK: u64 = 1000
 priv const HUGE_TASK: u64 = 12_000
-priv const REVIEW: str = "This is an automatic check before the end, not a message from the user. Compare the finished work with each sentence of the task and of the files that it names as rules, word for word: names, paths, formats, exact texts, and what has to be running. Look with one command at all that you have not seen in its final state, and test what you only assumed. Fix what differs, and leave nothing that was made for testing. If there was nothing to fix, answer only OK, and your last answer stands. Otherwise give it again, complete, without a word about this check."
+priv const REVIEW: str = "This is an automatic check before the end, not a user message. Compare the result with the task and its rules. Verify only what lacks evidence, batching checks. Fix discrepancies and remove test artifacts. Reply OK to keep your answer, or replace it in full."
 
 priv const PARTING: str = "This is an automatic note, not a message from the user. Your background jobs still run, and they end now, with your answer. If one of them has to go on for the user, stop it and start it with detach:true. Then answer only OK, and your last answer stands, or give it again if it has to change."
 

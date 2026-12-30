@@ -29,7 +29,13 @@ pub fn without(list: str, names: Vec<str>) -> str {
     out.push_byte('[')
     for at in app.json.array_items(list, 0, list.len()) ?? [] {
         let one: view str = list[at.0..at.1]
-        if names.any({ name => one.contains("{\"name\":\"$name\"") }) { continue }
+        let key = r#"{"name":""#
+        let i = one.find(key) ?? one.len()
+        if i < one.len() {
+            let rest: view str = one[i + key.len()..]
+            let end = rest.find("\"") ?? rest.len()
+            if names.any({ name => name == rest[0..end] }) { continue }
+        }
         if out.len() > 1 { out.push_byte(',') }
         out.push_str(one)
     }
