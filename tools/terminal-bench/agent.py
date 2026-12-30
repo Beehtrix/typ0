@@ -78,14 +78,14 @@ class Agent(BaseInstalledAgent):
                 env=self.model_connection.env,
             )
         finally:
-            # Saved after every step: what a run that hit the time limit has spent.
+            # A timeout can leave a session without its final usage record.
             await self.exec_as_agent(environment, command=f'cp -R "$HOME/.{NAME}/sessions" {LOGS}/ 2>/dev/null || true')
 
     @override
     def populate_context_post_run(self, context: AgentContext) -> None:
         events = self.logs_dir / "events.jsonl"
         lines = events.read_text(errors="replace").splitlines() if events.exists() else []
-        last = json.loads(lines[-1]) if lines and lines[-1].startswith('{"type":"result"') else None
+        last = json.loads(lines[-1]) if lines and lines[-1].startswith('{"type":"result"') and lines[-1].endswith("}") else None
         if last:
             usage = last["usage"]
             context.n_input_tokens = usage["input"]
@@ -95,10 +95,11 @@ class Agent(BaseInstalledAgent):
                 context.cost_usd = float(last["cost_usd"])
             context.metadata = {"steps": last["steps"], "cost_status": last["cost_status"], "exit_code": last["exit_code"]}
             return
-        spent = 0
+        spent = None
         for path in (self.logs_dir / "sessions").glob("*.jsonl"):
             for line in path.read_text(errors="replace").splitlines():
-                if line.startswith('{"model"'):
+                if line.startswith('{"model"') and line.endswith("}"):
                     spent = json.loads(line).get("spent", spent)
-        context.cost_usd = spent / 1_000_000
+        if spent is not None:
+            context.cost_usd = spent / 1_000_000
         context.metadata = {"cost_status": "interrupted"}
