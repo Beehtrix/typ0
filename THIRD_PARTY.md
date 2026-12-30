@@ -1,8 +1,8 @@
-# What typ0 takes from others
+# Third-party notices
 
 - **Blood** (https://github.com/anomalyco/blood): the released files hold compiled parts of its standard library, under the license below.
   The landing page uses components, type and sounds of Blood's own page; see `site/src/blood/LICENSE`.
-- **fx** (https://github.com/vercel-labs/fx, Apache-2.0): the layout of the terminal, its wording and part of the default palette follow fx.
+- **fx** (https://github.com/vercel-labs/fx, Apache-2.0): parts of the wording and layout of the terminal and of the default palette.
 - The colors of these themes come from their projects; colors too pale to read on their own background are darker or lighter here:
   - Catppuccin (https://github.com/catppuccin/palette, MIT)
   - Dracula (https://github.com/dracula/dracula-theme, MIT)

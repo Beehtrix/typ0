@@ -1,4 +1,4 @@
-/// The palette of the theme "blood", which began as fx's dark one. app.theme puts the colors of another theme in the place of these, by their
+/// The palette of the theme "blood". app.theme puts the colors of another theme in the place of these, by their
 /// codes, so each role has a code of its own. All styled text ends in RESET.
 namespace app.style
 
