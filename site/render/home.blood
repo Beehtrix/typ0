@@ -3,8 +3,13 @@ namespace landing
 priv fn community(repo: str) -> str {
     """
         <aside class="community" aria-label="Community">
-        <svg width="16" height="14" viewBox="0 0 11 9" fill="currentColor" aria-hidden="true">
-        <path d="M1 0h3v1h1v1h1V1h1V0h3v1h1v3h-1v1H9v1H8v1H7v1H6v1H5V8H4V7H3V6H2V5H1V4H0V1h1z"/></svg><span>we welcome <a href="$repo#contribute">contributors</a> and <a href="$repo#sponsor">sponsors</a>.</span></aside>
+        <a class="heart" href="$repo#sponsor" aria-label="Sponsor the project" target="_blank" rel="noopener">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path fill="#ff2343" d="M16 25 7 16C1 9 11 3 16 10 21 3 31 9 25 16Z"/>
+            <path fill="#b5062b" d="M16 25 7 16 16 19 25 16Z"/>
+            <path stroke="#ffe0cf" stroke-width="1.5" fill="none" stroke-linecap="round" d="M8 13q0-4 4-4"/>
+          </svg>
+        </a><span>we welcome <a href="$repo#contribute">contributors</a> and <a href="$repo#sponsor">sponsors</a>.</span></aside>
         """
 }
 
@@ -86,19 +91,18 @@ priv fn terminal(name: str, version: str) -> str {
 
 priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, repo: str, table: str) -> str {
     let name = a.name.clone()
-    let size = measure(a, 0)
+    let size = "${fixed(a.size.to_f64() / 1e6, 1)} MB"
     let start = measure(a, 1)
-    let logo = brand(name).replace("role=\"img\"", "role=\"img\" tabindex=\"0\"")
     let title = "$name | Open-source terminal coding agent for macOS and Linux"
     """
         <!doctype html><html lang="en"><head>
         <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>$title</title>
-        <meta name="description" content="Try $name in your browser. The $size Apple silicon CLI runs parallel fixes against your tests and supports local models via Ollama.">
+        <meta name="description" content="$name is an open-source coding agent for your terminal. Try it in your browser or install the $size Apple silicon binary.">
         <meta name="theme-color" content="#0a0a0a">
         <link rel="canonical" href="$site/"><meta property="og:url" content="$site/">
-        <meta property="og:type" content="website"><meta property="og:title" content="$title">
-        <meta property="og:description" content="One $size file written in Blood. First screen in $start.">
+        <meta property="og:type" content="website"><meta property="og:title" content="$name | Built to be #1.">
+        <meta property="og:description" content="An open-source terminal coding agent written in Blood. $size on disk. First screen in $start.">
         <link rel="icon" href="./favicon.svg">
         <link rel="preload" href="./fonts/anton-page.woff2" as="font" type="font/woff2" crossorigin>
         <link rel="preload" href="./fonts/openmono-page-400.woff2" as="font" type="font/woff2" crossorigin>
@@ -112,16 +116,21 @@ priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, 
           <main class="bs-wide-main">
             <header class="bs-hero">
               <nav class="masthead" aria-label="Main">
-                $logo
-                <a href="#try">try it</a><a href="#bench">benchmarks</a><a href="#fits">features</a><a href="./ports/">will it run?</a>
+                ${brand(name)}
+                <a href="#try">try it</a><a href="#bench">benchmarks</a><a href="#fits">features</a>
                 ${corner(repo, stars)}
               </nav>
               <div class="hero-copy">
-                <p class="hero-kicker"><a href="https://blood-lang.org">Built with Blood</a> · <a href="$repo/releases">v$version</a></p>
-                <h1 class="hero-title"><span>A <em>tiny</em></span> coding agent</h1>
+                <div class="headline">
+                  <div>
+                    <p class="hero-kicker"><a href="https://blood-lang.org">Written in Blood</a> · <a href="$repo/releases">v$version</a></p>
+                    <h1 class="hero-title">Built <span>to be <em>#1</em>.</span></h1>
+                  </div>
+                  <img class="orbit" src="./orbit.webp" width="560" height="304" alt="">
+                </div>
                 <div class="hero-actions">
                   <div>
-                    <p>$name is an open-source terminal coding agent in one $size file. Try fixes in parallel and review the first patch that passes.</p>
+                    <p>$name is an open-source coding agent for your terminal, packed into a single <span>$size</span> binary.</p>
                     <a class="try-link" href="#try">Try it in your browser ↓</a>
                   </div>
                   ${install(name, site)}
@@ -130,7 +139,7 @@ priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, 
               <div class="wave"><canvas aria-hidden="true"></canvas>
                 <a href="#bench"><b>$size</b>on disk</a>
                 <a href="#bench"><b>$start</b>first screen</a>
-                <a href="#bench"><b>${measure(a, 2)}</b>RSS at 2s</a>
+                <a href="#bench"><b>${fixed(a.memory / 1e6, 1)} MB</b>RSS at 2s</a>
               </div>
             </header>
             ${terminal(name, version)}

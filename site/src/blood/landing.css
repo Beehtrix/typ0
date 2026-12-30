@@ -351,7 +351,6 @@ html:has(.blood-sheet), body:has(.blood-sheet) {
 }
 .blood-sheet .bs-corner-btn:hover { color: #e6e6e6 !important; }
 .bs-corner-btn[data-muted] { color: #3a3a3a; }
-.bs-corner-rule { flex: none; width: 1px; height: 12px; background: #262626; }
 .blood-sheet :is(a, button, [role="tab"], [role="radio"], [role="button"], .bs-command) {
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }

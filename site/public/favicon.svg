@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-361 -1776 1792 1792"><g fill="#dc1f3a"><path d="M534.8 16Q299.1 16 170.7 -109Q42.3 -234 42.3 -469V-1263Q42.3 -1511 164.4 -1643.5Q286.4 -1776 534.8 -1776Q784.3 -1776 905.8 -1643.5Q1027.4 -1511 1027.4 -1263V-469Q1027.4 -234 899.5 -109Q771.6 16 534.8 16ZM534.8 -308Q578.2 -308 602.5 -345Q626.8 -382 626.8 -428V-1297Q626.8 -1359 612.5 -1405.5Q598.3 -1452 534.8 -1452Q471.4 -1452 457.1 -1405.5Q442.9 -1359 442.9 -1297V-428Q442.9 -382 467.7 -345Q492.6 -308 534.8 -308Z"/><path d="M430 -770 640 -1210V-960L430 -520Z"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <linearGradient id="shell" x2="0.25" y2="1">
+    <stop stop-color="#fff7dc"/><stop offset=".7" stop-color="#ffe1bc"/><stop offset="1" stop-color="#ffab87"/>
+  </linearGradient>
+  <rect width="32" height="32" rx="7" fill="#0e0e0e"/>
+  <path fill="#dc1f3a" d="M6 22h6v6H7zM20 22h6l-1 6h-5z"/>
+  <rect x="4" y="5" width="24" height="21" rx="5" fill="url(#shell)"/>
+  <rect x="6" y="7" width="20" height="14" rx="4" fill="#0e0e0e"/>
+  <rect x="20" y="22" width="5" height="3" rx="1" fill="#dc1f3a"/>
+  <path fill="none" stroke="#fff2d5" stroke-width="2.5" d="m10 10 4 4-4 4m6-1h6"/>
+</svg>

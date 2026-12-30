@@ -1,9 +1,15 @@
 .community {
-  position:relative; z-index:2; display:flex; align-items:center; justify-content:center; gap:1ch;
-  min-height:36px; padding:0 12px; background:#161012; box-shadow:0 1px #322124;
+  position:relative; z-index:2; display:flex; align-items:center; justify-content:center; gap:.35ch;
+  min-height:38px; padding:0 12px; background:#161012; box-shadow:0 1px #322124;
   color:#b3a6a6; font-size:clamp(12px, 3.3vw, 13px); line-height:1.5; text-align:center;
 }
-.community svg { color:#ff4258; flex:none }
+.community a.heart, .repo-link .ruby { position:relative; flex:none; width:34px; height:34px; padding:0 }
+.heart > *, .ruby > * { display:block; width:100%; height:100%; pointer-events:none }
+.heart::before { content:""; position:absolute; inset:-2px 0 }
+@media (prefers-reduced-motion:no-preference) {
+  .heart:hover svg, .repo-link:hover .ruby svg { animation:flip .57s ease-out }
+  @keyframes flip { 50% { transform:rotateY(90deg) scale(1.15) } to { transform:rotateY(180deg) } }
+}
 .community a { color:#f3d9d6; text-decoration:underline; text-decoration-color:#815156; text-underline-offset:.24em; padding-block:.7em }
 .community a:is(:hover,:focus-visible) { color:white; text-decoration-color:#ff4258 }
 .rd-page .community a:focus-visible { outline:1px solid #ff697a; outline-offset:2px }
@@ -16,24 +22,41 @@
 }
 .rd-page .bs-hero .bs-lockup { --bs-cap:32px; margin-right:auto }
 .rd-page .masthead .bs-corner { position:static; gap:18px }
-.rd-page .masthead .repo-link { gap:.38em; color:#fff3e9; font-variant-numeric:tabular-nums }
-.repo-stars { min-width:3ch; text-align:left }
-.repo-link svg { color:#ff5367 }
-.rd-page .masthead .bs-corner-btn { color:inherit; gap:.45em }
+.rd-page .masthead .bs-corner-btn { color:inherit }
+.rd-page .masthead .repo-link {
+  gap:.52em; color:#fff3e9; font-variant-numeric:tabular-nums; background:#191616; margin:0;
+  padding:3px 1em 3px .55em; transition:background .2s;
+}
+.rd-page .masthead .repo-link:hover { background:#28191b }
+.repo-stars { margin-left:.9em; color:#afa3a3 }
 .rd-page .masthead a, .rd-page .hero-kicker a { color:inherit }
 .rd-page .masthead a:hover { color:#fff2e7 }
 .rd-page .masthead :focus-visible, .rd-page .wave a:focus-visible { outline:2px solid #ff4258; outline-offset:4px }
-.hero-copy { width:100%; padding-top:clamp(26px,4.5vh,48px) }
-.rd-page .hero-copy .hero-kicker { margin:0; color:#ff4058; font:700 13px/1.4 var(--bs-text); letter-spacing:.07em; text-transform:uppercase }
+.hero-copy { width:100% }
+.headline {
+  position:relative; isolation:isolate; display:flex; align-items:center; justify-content:space-between;
+  min-height:clamp(235px,25cqi,315px); gap:1%;
+}
+.headline::before {
+  content:""; position:absolute; z-index:-1; image-rendering:pixelated; inset:0 calc(50% - 50vw);
+  background:url(/sky.webp) center/auto 100% repeat-x, linear-gradient(115deg,#760411,#ab0a20 55%,#c0132d);
+}
+.rd-page .hero-copy .hero-kicker { margin:0 0 1.25em; color:#ffdbca; font:700 13px/1.4 var(--bs-text); letter-spacing:.07em; text-transform:uppercase }
 .hero-kicker a:hover { text-decoration:underline }
 .rd-page .hero-copy .hero-title {
-  margin:.06em 0 .13em -.018em; color:#fff3e9; text-transform:uppercase;
-  font:400 13.25cqi/1.1 var(--bs-wordmark); letter-spacing:-.015em;
+  margin:0 0 0 -.018em; color:#fff3e1; text-transform:uppercase; white-space:nowrap;
+  font:400 10.95cqi/1.05 var(--bs-wordmark); letter-spacing:-.015em;
 }
 .rd-page .bs-hero .hero-title :is(span,em) { letter-spacing:inherit }
-.rd-page .hero-title em { font-style:normal; color:#ff4058 }
-.hero-actions { display:grid; grid-template-columns:1fr 1fr; align-items:center; gap:5% }
-.rd-page .hero-copy .hero-actions p { margin:0; font-size:clamp(16px,1.35vw,18px); line-height:1.55; max-width:45ch; color:#e2dfdc; text-wrap:pretty }
+.rd-page .hero-title em {
+  display:inline-block; font-style:normal; background:#ff998a; color:#4d0312;
+  transform:rotate(-4deg); padding:.01em .083em; margin:0 .055em 0 .015em;
+  filter:url(#bs-ink);
+}
+.orbit { width:40%; height:auto; flex:none; margin-right:-1.25%; pointer-events:none }
+.hero-actions { padding-top:clamp(30px,3vw,46px); display:grid; grid-template-columns:1fr 1fr; align-items:center; gap:5% }
+.rd-page .hero-copy .hero-actions p { margin:0; font-size:clamp(16px,1.35vw,18px); line-height:1.55; max-width:45ch; color:#e2dfdc; text-wrap:balance }
+.hero-actions p span { white-space:nowrap }
 .rd-page .hero-actions .try-link { display:inline-block; margin-top:1em; color:#ff5367 }
 .rd-page .hero-actions .try-link:hover { color:#fff3e9 }
 .rd-page .hero-actions .bs-install-inline { min-width:0; font-size:clamp(13px,1.14vw,15px) }
@@ -46,7 +69,7 @@
   display:grid; grid-template-columns:repeat(3,1fr); justify-items:center; align-items:start; box-shadow:0 1px #352126;
 }
 .wave canvas { position:absolute; inset:0; width:100%; height:100% }
-.rd-page .bs-hero .wave a {
+.rd-page .wave a {
   position:relative; translate:0 -75%; transform:translateY(75px); padding:.5em .9em; background:#0b0b0b;
   box-shadow:0 0 0 1px #69313d, 0 4px #2b1018; border-radius:2px;
   color:#aaa5a5; font:400 clamp(11px,1.55vw,14px)/1.35 var(--bs-text);
@@ -62,25 +85,32 @@
   .rd-page .hero-actions .bs-install-inline { max-width:540px }
   .rd-page .bs-hero .masthead { min-height:62px; font-size:13px }
 }
-@media (max-width:840px) {
+@media (max-width:875px) {
   .rd-page .masthead > a[href="#fits"] { display:none }
 }
-@media (max-width:665px) {
+@media (max-width:755px) {
   .rd-page .masthead > a[href="#bench"] { display:none }
 }
-@media (max-width:545px) {
+@media (max-width:580px) {
   .rd-page .masthead > a[href="#try"] { display:none }
 }
 @media (max-width:455px) {
-  .rd-page .masthead .repo-name { display:none }
+  .rd-page .masthead .repo-link { padding:1px .7em 1px .2em; gap:.25em }
+  .repo-stars { margin-left:.4em }
+  .rd-page .bs-hero .masthead { font-size:12px }
 }
-@media (max-width:375px) {
+@media (max-width:405px) {
+  .rd-page .bs-lockup:is(:hover,:focus-visible) ~ .bs-corner .repo-stars { display:none }
+  .community { padding-inline:3px; gap:0; font-size:clamp(10px,3.1vw,12px) }
   .rd-page .bs-hero .masthead { gap:8px }
   .rd-page .bs-hero .masthead .bs-corner { gap:6px }
 }
 @media (max-width:720px) {
   .rd-page .bs-hero .bs-lockup { --bs-cap:24px }
-  .rd-page .hero-copy .hero-title { font-size:18.75cqi; line-height:1.04; margin:.15em 0 .3em }
+  .rd-page .hero-copy .hero-title { font-size:15cqi; line-height:1.1 }
+  .headline { min-height:0; padding-block:28px 32px }
+  .rd-page .hero-copy .hero-kicker { font-size:clamp(10px,2.5vw,13px); margin-bottom:1em }
+  .orbit { position:absolute; width:49%; right:-1%; top:50%; translate:0 -50% }
   .rd-page .hero-title span { display:block }
   .rd-page .hero-actions .bs-install-inline { font-size:clamp(12px,3vw,14px) }
   .rd-page .hero-actions .bs-install-inline button.start-command { font:inherit }
@@ -188,15 +218,7 @@
 
 .rd-page #fits { box-shadow:none; padding-bottom:32px }
 .site-footer .wave { grid-template-columns:1fr; height:208px }
-.site-footer .to-top {
-  position:relative; display:flex; align-items:center; gap:14px; translate:0 -100%; transform:translateY(82px);
-  font-size:13px; white-space:nowrap; color:#fff3e9;
-}
-.site-footer .to-top span {
-  padding:.6em 1em; background:#0a0a0a; box-shadow:0 0 0 1px #69313d, 0 4px #2b1018; border-radius:2px;
-}
-.site-footer .wave .to-top:is(:hover,:focus-visible) { box-shadow:none }
-.site-footer .to-top:is(:hover,:focus-visible) span { box-shadow:0 0 0 1px #ff4258, 0 4px #8c1025 }
+.rd-page .wave .to-top { color:#fff3e9; font-size:13px; padding:.65em 1em }
 .footer-links {
   max-width:var(--bs-page); margin:0 auto; display:grid; grid-template-columns:2fr 1fr 1fr; gap:32px;
   padding:clamp(32px,4vw,58px) var(--bs-gutter) calc(56px + env(safe-area-inset-bottom,0px));
@@ -219,7 +241,6 @@
   .footer-links { grid-template-columns:1fr 1fr; gap:28px 12px; font-size:clamp(12px,3.4vw,14px) }
   .footer-about { grid-column:1/-1 }
   .footer-links nav { gap:1.1em }
-  .site-footer .to-top svg { width:57px; height:54px }
   .site-footer .wave { height:174px }
 }
 

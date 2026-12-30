@@ -34,6 +34,6 @@ export async function render(name: string, version: string, stars: number) {
   const n = w.render(input, data.length, output, capacity)
   if (!n) throw Error("Check the benchmark baseline, sample counts and values, or renderer capacity")
   return JSON.parse(new TextDecoder().decode(new Uint8Array(w.memory.buffer, output, n))) as {
-    home: string, report: string, ink: string, brand: string, preview: string, site: string, repo: string
+    home: string, report: string, preview: string, site: string
   }
 }

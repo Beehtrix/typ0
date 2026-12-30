@@ -180,3 +180,12 @@ jumps()
 tabs()
 controls()
 terminal()
+
+if (!still.matches) {
+  const header = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return
+    header.disconnect()
+    void import("./blood/Rubies").then(({ rubies }) => rubies()).catch(() => {})
+  })
+  header.observe(element(".masthead"))
+}

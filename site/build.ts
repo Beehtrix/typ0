@@ -11,7 +11,7 @@ const main = await Bun.file("../src/main.blood").text()
 const name = main.match(/NAME: str = "([^"]+)"/)![1]
 const version = main.match(/VERSION: str = "([^"]+)"/)![1]
 const stars = process.env.VERCEL ? await fetchStars(name).catch(() => undefined) : undefined
-const pages = await render(name, version, stars ?? 52)
+const pages = await render(name, version, stars ?? 72)
 const agent = await Bun.file(`public/${name}.wasm`).bytes()
 check(agent)
 await cp("public", out, { recursive: true })
@@ -25,13 +25,15 @@ await cp("bench/compare.json", out + "/compare.json")
 const client = await Bun.build({
   entrypoints: ["src/Home.ts", "src/Home.css", "node_modules/@xterm/xterm/css/xterm.css"],
   naming: { entry: "[name].[ext]", chunk: "[name]-[hash].[ext]" },
-  outdir: out, target: "browser", minify: true, splitting: true, external: ["/fonts/*"],
+  outdir: out, target: "browser", minify: true, splitting: true, external: ["/fonts/*", "/sky.webp"],
 })
 if (!client.success) throw new AggregateError(client.logs)
 // Point crawlers and embedded players directly at the host served by Vercel.
 const cardSite = pages.site.replace(/^https:\/\/(?!www\.)/, "https://www.")
-const withPreview = (page: string) => page.replace("</head>", () => pages.preview + "\n</head>")
 const hash = async (name: string) => Bun.hash(await Bun.file(`${out}/${name}`).bytes()).toString(36)
+const preview = pages.preview.replaceAll("/og.jpg", "/og.jpg?v=" + await hash("og.jpg"))
+const favicon = "favicon.svg?v=" + await hash("favicon.svg")
+const withPreview = (page: string) => page.replaceAll("favicon.svg", favicon).replace("</head>", () => preview + "\n</head>")
 const css = "Home.css?v=" + await hash("Home.css")
 const styles = `<link rel="stylesheet" href="../${css}">`
 const inline = (await Bun.file(out + "/Home.css").text()).replaceAll("/fonts/", "./fonts/")
@@ -40,20 +42,11 @@ const page = pages.home.replace("<!-- styles -->", () => `<style>${inline}</styl
   .replace(`./${name}.wasm`, `./${name}.wasm?v=${Bun.hash(agent).toString(36)}`)
 await Bun.write(out + "/index.html", withPreview(page))
 await Bun.write(out + "/benchmarks/index.html", withPreview(pages.report.replace("<!-- styles -->", styles)))
-const ports = (await Bun.file("ports.html").text()).replaceAll("./public/", "../").replaceAll("%REPO%", pages.repo)
-  .replaceAll("%NAME%", name).replace("%SITE%", pages.site)
-  .replace("../devices.js", "../devices.js?v=" + await hash("devices.js"))
-  .replace("<!-- home-styles -->", styles)
-  .replace("<!-- ink -->", pages.ink)
-  .replace(/<img class="mark"[^>]*>/, pages.brand)
-  .replace("../ports.js", "../ports.js?v=" + await hash("ports.js"))
-await Bun.write(out + "/ports/index.html", withPreview(ports))
 await Bun.write(out + "/robots.txt", `User-agent: *\nAllow: /\nSitemap: ${pages.site}/sitemap.xml\n`)
 await Bun.write(out + "/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>${pages.site}/</loc></url>
   <url><loc>${pages.site}/benchmarks/</loc></url>
-  <url><loc>${pages.site}/ports/</loc></url>
   <url><loc>${pages.site}/play/</loc></url>
 </urlset>
 `)
@@ -66,7 +59,7 @@ const play = await Bun.build({
 if (!play.success) throw new AggregateError(play.logs)
 
 const [head, panel, foot] = (await Bun.file("play.html").text())
-  .replaceAll("%NAME%", name).replaceAll("%VERSION%", version).split("<!-- panel -->")
+  .replace("/favicon.svg", "/" + favicon).replaceAll("%NAME%", name).replaceAll("%VERSION%", version).split("<!-- panel -->")
 const url = `${cardSite}/play/`
 const poster = `${cardSite}/sonar-og.png`
 const description = "Dive 1,680 meters. Ask the AI agent to rewrite the game while you swim."

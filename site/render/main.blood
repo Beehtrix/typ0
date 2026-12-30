@@ -24,11 +24,8 @@ priv struct Input {
 priv struct Pages {
     home: str
     report: str
-    ink: str
-    brand: str
     preview: str
     site: str
-    repo: str
 }
 
 @export("render")
@@ -62,10 +59,7 @@ priv fn build(move data: Input) -> Pages fails { std.Malformed } {
     Pages {
         home: home(agents[0], agents, escape(data.version), data.stars, site, repo, table)
         report: report(agents, escape(data.cpu), runs, site, repo, table)
-        ink: ink()
-        brand: brand(name)
         preview: preview(name)
         site
-        repo
     }
 }

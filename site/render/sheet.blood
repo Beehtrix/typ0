@@ -10,7 +10,7 @@ priv fn arrow() -> str {
 
 priv fn brand(name: str) -> str {
     """
-        <div class="bs-lockup" role="img" aria-label="$name, as in Blood Type 0" style="--bs-lockup-caps:6.449">
+        <div class="bs-lockup" role="img" tabindex="0" aria-label="$name, as in Blood Type 0" style="--bs-lockup-caps:6.449">
         <span class="lockup-hidden" style="--caps:3.707062383725388">
         <svg class="lockup-drop" viewBox="354 297.48 316 450.54" fill="currentColor" aria-hidden="true">
         <path d="M 494.75 307.36 A 20 20 0 0 1 529.25 307.36 L 648.24 510 A 158 158 0 1 1 375.76 510 Z"/></svg>
@@ -30,9 +30,16 @@ priv fn brand(name: str) -> str {
 priv fn corner(repo: str, stars: u64) -> str {
     """
         <div class="bs-corner">
-        <a class="bs-corner-btn repo-link" href="$repo" aria-label="GitHub, $stars stars"><span class="repo-name">GitHub</span>
-        <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-        <path d="M8 0.5 10.3 5.3 15.6 6 11.8 9.7 12.7 15 8 12.5 3.3 15 4.2 9.7.4 6 5.7 5.3Z"/></svg><span class="repo-stars">$stars</span></a><span class="bs-corner-rule" aria-hidden="true"></span>
+        <a class="bs-corner-btn repo-link" href="$repo" target="_blank" rel="noopener" aria-label="Star on GitHub, $stars stars">
+          <span class="ruby" aria-hidden="true"><svg viewBox="0 0 100 100">
+            <g transform="rotate(7 50 50)">
+              <path fill="#ff2d47" stroke="#ff6876" stroke-width="2" stroke-linejoin="round" d="M50 19 59 39 81 41 64 56 69 78 50 67 31 78 36 56 19 41 41 39Z"/>
+              <path fill="#b60929" d="M50 19 59 39 50 51 81 41 64 56 50 51 69 78 50 67 50 51 31 78 36 56 50 51 19 41 41 39 50 51Z"/>
+              <path fill="none" stroke="#ffddd4" stroke-width="2.3" stroke-linecap="round" d="M47 27 41 40 26 42"/>
+            </g>
+          </svg></span>
+          <span>Star on GitHub</span><span class="repo-stars">$stars</span>
+        </a>
         <button type="button" class="bs-corner-btn" aria-pressed="true" aria-label="Mute sound effects" title="Sound on (click to mute)">
         <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M2.5 6.2h2.6L8.5 3.4v9.2L5.1 9.8H2.5z"/>
@@ -47,14 +54,7 @@ priv fn footer(name: str, version: str, repo: str) -> str {
     """
         <footer class="site-footer">
         <div class="wave"><canvas aria-hidden="true"></canvas>
-        <a class="to-top" href="#top">
-        <svg width="76" height="72" viewBox="0 0 19 18" shape-rendering="crispEdges" aria-hidden="true">
-        <path fill="#ff4258" d="M7 0h3v2H7zM8 2h1v2H8zM4 4h9v1h2v2h1v6h-2v2H4v-1H2V7h1V5h1z"/>
-        <path fill="#d51a37" d="M3 8h1V6h2V5h7v1h2v1h1v6h-2v2H4v-1H3z"/>
-        <path fill="#890e25" d="M2 12h2v1h10v-1h2v2h-2v1h-1v2h-2v-2H7v2H5v-2H4v-1H2z"/>
-        <path fill="#ff4258" d="M4 17h4v1H4zM11 17h4v1h-4zM0 10h2v3H0zM16 9h2v3h-2zM17 8h2v2h-2z"/>
-        <path fill="#180e12" d="M5 7h10v5H5z"/>
-        <path fill="#fff3e9" d="M7 8h2v3H7zM12 8h2v3h-2z"/></svg><span>back to top ↑</span></a>
+        <a class="to-top" href="#top">back to top ↑</a>
         </div>
         <div class="footer-links">
         <div class="footer-about">
@@ -68,7 +68,6 @@ priv fn footer(name: str, version: str, repo: str) -> str {
         <nav aria-label="Project">
         <h2>Project</h2>
         <a href="$repo#quick-start">Quick start ${arrow()}</a>
-        <a href="./ports/">Will it run?</a>
         <a class="play-sonar" href="/play/"><span aria-hidden="true">▶</span> Play Sonar</a>
         <a href="$repo">Source code ${arrow()}</a>
         <a href="$repo/releases">Releases ${arrow()}</a></nav>
@@ -105,7 +104,7 @@ priv fn ink() -> str {
 // Social crawlers need the image host without a redirect.
 priv fn preview(name: str) -> str {
     let image = "https://www.$name.sh/og.jpg"
-    let alt = "$name · Built to be #1. The fastest, lightest terminal coding agent. Runs anywhere. A pixel art computer floats in a red sky."
+    let alt = "$name · Built to be #1. An open-source coding agent for your terminal. A retro computer and a drop of blood orbit in a red sky."
     """
         <meta property="og:image" content="$image">
         <meta property="og:image:type" content="image/jpeg">
