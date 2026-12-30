@@ -39,7 +39,7 @@ pub fn start(args: str, cwd: str, session: str, fence: str) -> app.types.ToolRes
         return result(false, "could not write the record of the job")
     }
     let id = FIRST_ID + pid.to_u64()
-    result(true, "job $id started, and goes on after this session. Before you say that it works, check it: job read with id $id shows its output.")
+    result(true, "job $id started, and goes on after this session. job read with id $id shows its output.")
 }
 
 pub fn Job.id(j: Job) -> u64 { FIRST_ID + j.pid.to_u64() }

@@ -108,6 +108,9 @@ pub fn name_of(call: app.types.ToolCall) -> str {
     call.name.clone()
 }
 
+/// The tools that are forbidden whatever they are asked to do: the model need not hear of them.
+pub fn barred(rules: Vec<Rule>) -> Vec<str> { [n.0.clone() for n in NAMES if rules.any({ r => r.say == .Deny && r.tool == n.1 && r.pattern.is_empty() })] }
+
 /// Whether a rule that forbids or asks is about this call. It may be about more than the user wrote, never about less.
 priv fn hits(r: Rule, call: app.types.ToolCall, cwd: str) -> bool needs { std.sys.Env } {
     let name = name_of(call)

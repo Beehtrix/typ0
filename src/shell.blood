@@ -10,6 +10,12 @@ priv const TAIL_CAP: u64 = 1024 * 1024
 /// What the model gets of a long text: its start and its end.
 priv const HEADS: [u64; 3] = [3 * 1024, 12 * 1024, 16 * 1024]
 priv const TAILS: [u64; 3] = [6 * 1024, 28 * 1024, 0]
+/// In a noisy output a line that is longer is data, and its start tells what it is. Not in what a search found: the match may stand behind it.
+priv const LINE_MAX: u64 = 2000
+/// The model wrote the change itself: of the diff of an edit it needs the place more than the text.
+priv const DIFF_LINE: u64 = 400
+priv const DIFF_HEAD: u64 = 4 * 1024
+priv const DIFF_TAIL: u64 = 2 * 1024
 
 /// `own`: the model set a time so short that it guards against a command that hangs, and the command ends with it. Others go on as jobs.
 pub struct Spec { pub command: str, pub timeout_ms: u64, pub own: bool = false }
@@ -315,25 +321,65 @@ pub fn shorten(mut r: app.types.ToolResult, command: str, session: str, name: st
     let tail = TAILS[kind]
     let n = r.output.len()
     if n <= head + tail { return }
-    let b: [u8] = r.output
-    // Whole lines, unless they are very long.
-    let from = r.output.floor_char_boundary(head)
+    let clipped: Option<str> = if kind == 0 { clip_lines(r.output, LINE_MAX) } else { .None }
+    let path = app.spill.save(session, name, r.output)
+    let place = if path.is_empty() { "" } else { "; ${if r.output.contains(" bytes left out …]") { "more of the output, but not all," } else { "the whole output" }} is in $path, grep or read it there" }
+    if clipped is .Some(text) { r.output = text }
+    if r.output.len() > head + tail {
+        r.output = ends(r.output, head, tail, place)
+        return
+    }
+    if !r.output.ends_with("\n") { r.output.push("\n") }
+    r.output.push("[Long lines are cut$place]\n")
+}
+
+/// The start and the end of `text`, in whole lines unless they are very long. `place` says where the rest is.
+priv fn ends(text: str, head: u64, tail: u64, place: str) -> str {
+    let b: [u8] = text
+    let n = text.len()
+    let from = text.floor_char_boundary(head)
     let i = from
     while i > from / 2 && b[i - 1] != '\n' { i -= 1 }
     if i > from / 2 { from = i }
-    let to = r.output.floor_char_boundary(n - tail)
+    let to = text.floor_char_boundary(n - tail)
     let j = to
     while j < n - tail / 2 && b[j - 1] != '\n' { j += 1 }
     if j < n - tail / 2 { to = j }
-    let path = app.spill.save(session, name, b)
     let out = std.text.with_capacity(head + tail + 256)
-    out.push(r.output[0..from])
+    out.push(text[0..from])
     if !out.ends_with("\n") { out.push("\n") }
-    out.push("[... ${to - from} bytes left out")
-    if path.len() > 0 { out.push("; ${if r.output.contains(" bytes left out …]") { "more of the output, but not all," } else { "the whole output" }} is in $path, grep or read it there") }
-    out.push("]\n")
-    out.push(r.output[to..])
-    r.output = out
+    out.push("[... ${to - from} bytes left out$place]\n")
+    out.push(text[to..])
+    out
+}
+
+/// `text` with only the start of every line that is longer than `max`; None when there is no such line.
+priv fn clip_lines(text: str, max: u64) -> Option<str> {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.new()
+    let done: u64 = 0
+    let at: u64 = 0
+    while at < b.len {
+        let start = at
+        let end = std.bytes.next_line(b, mut at)
+        // The note takes room too.
+        if end - start <= max + 64 { continue }
+        let cut = text.floor_char_boundary(start + max)
+        out.push_bytes(b[done..cut])
+        out.push_str(" [... ")
+        out.push_u64(end - cut)
+        out.push_str(" bytes of this line left out]")
+        done = end
+    }
+    if done == 0 { return .None }
+    out.push_bytes(b[done..])
+    .Some(out.into_str_lossy())
+}
+
+/// What the model gets of an edit.
+pub fn brief(diff: str) -> str {
+    let text = clip_lines(diff, DIFF_LINE) ?? diff.clone()
+    if text.len() <= DIFF_HEAD + DIFF_TAIL { text } else { ends(text, DIFF_HEAD, DIFF_TAIL, " of the diff") }
 }
 
 /// The start of a command in one row.

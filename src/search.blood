@@ -7,7 +7,7 @@ priv const LINE_LIMIT: u64 = 300
 priv const MAX_MATCHES: u64 = 200
 priv const MAX_ENTRIES: u64 = 500
 priv const MAX_GLOBS: u64 = 256
-priv const MAX_OUTPUT: u64 = 40_960
+priv const MAX_OUTPUT: u64 = 16_384
 priv const GITIGNORE_BYTES: u64 = 1_048_576
 priv const ALPHABET_SIZE: u64 = 256
 priv const QUANT_LIMIT: u64 = 1_000_000
@@ -822,7 +822,7 @@ priv fn add_thread(re: Regex, pc: u64, pos: u64, line: [u8], mut out: Vec<u64>, 
     }
 }
 
-priv fn vm_match(re: Regex, line: [u8], mut vm: Vm) -> bool {
+priv fn vm_end(re: Regex, line: [u8], mut vm: Vm) -> Option<u64> {
     while vm.seen.len() < re.ops.len() {
         vm.seen.push(0u64)
     }
@@ -835,7 +835,7 @@ priv fn vm_match(re: Regex, line: [u8], mut vm: Vm) -> bool {
         vm.hit = false
         add_thread(re, 0u64, pos, line, mut vm.cur, mut vm.pending, mut vm.seen, gen, mut vm.hit)
         if vm.hit {
-            return true
+            return .Some(pos)
         }
         if pos == n {
             break
@@ -865,12 +865,12 @@ priv fn vm_match(re: Regex, line: [u8], mut vm: Vm) -> bool {
             }
         }
         if vm.hit {
-            return true
+            return .Some(pos + 1)
         }
         std.mem.swap(mut vm.cur, mut vm.nxt)
         pos += 1u64
     }
-    false
+    .None
 }
 
 priv fn find_lit(hay: [u8], from: u64, to: u64, nd: [u8]) -> u64 {
@@ -934,12 +934,14 @@ priv fn lit_at(re: Regex, text: [u8]) -> u64 {
     if re.icase { find_ci(text, 0u64, text.len(), lb) } else { find_lit(text, 0u64, text.len(), lb) }
 }
 
-priv fn line_matches(re: Regex, line: [u8], mut vm: Vm) -> bool {
+/// Keep the end of the first match so grep can show it without scanning the line again.
+priv fn match_end(re: Regex, line: [u8], mut vm: Vm) -> Option<u64> {
     if re.has_lit {
-        if lit_at(re, line) >= line.len() { return false }
-        if re.plain { return true }
+        let at = lit_at(re, line)
+        if at >= line.len() { return .None }
+        if re.plain { return .Some(at + re.literal.len()) }
     }
-    vm_match(re, line, mut vm)
+    vm_end(re, line, mut vm)
 }
 
 priv fn base_name(s: str) -> str {
@@ -1054,7 +1056,9 @@ priv fn grep_row(mut g: Grep, text: [u8], disp: str, lineno: u64, from: u64, to:
     g.out.push_byte(mark)
     g.out.push_u64(lineno)
     g.out.push_byte(mark)
+    if from > 0 && text[from - 1] != '\n' { g.out.push_str("[...] ") }
     g.out.push_bytes(text[from..from + n])
+    if to - from > n { g.out.push_str(" [...]") }
     g.out.push_byte('\n')
 }
 
@@ -1082,7 +1086,7 @@ priv fn grep_file(mut g: Grep, re: Regex, abs: str, disp: str, mut buf: Vec<u8>)
         let s: u64 = at
         let e: u64 = std.bytes.next_line(text, mut at)
         lineno += 1u64
-        if !line_matches(re, text[s..e], mut g.vm) {
+        let .Some(end) = match_end(re, text[s..e], mut g.vm) else {
             if after > 0 {
                 grep_row(mut g, text, disp, lineno, s, e, '-')
                 after -= 1
@@ -1107,7 +1111,9 @@ priv fn grep_file(mut g: Grep, re: Regex, abs: str, disp: str, mut buf: Vec<u8>)
             grep_row(mut g, text, disp, lineno - lines, from, to, '-')
             lines -= 1
         }
-        grep_row(mut g, text, disp, lineno, s, e, ':')
+        let start = s + end.saturating_sub(LINE_LIMIT)
+        while start < s + end && (text[start] & 0xc0) == 0x80 { start += 1 }
+        grep_row(mut g, text, disp, lineno, start, e, ':')
         g.shown += 1u64
         after = g.ctx
         done = at
@@ -1180,7 +1186,7 @@ pub fn grep(args: str, cwd: str) -> app.types.ToolResult needs { std.sys.Fs, std
         g.out.clear()
         g.out.push_str("No matches for $pat")
     }
-    if g.cut { g.out.push_str("\n... more matches omitted (limit: ${g.max} matches or 40 KB)\n") }
+    if g.cut { g.out.push_str("\n... more matches omitted (limit: ${g.max} matches or 16 KB)\n") }
     g.out.push_str(left)
     app.types.ToolResult {
         ok: true, output: g.out.into_str_lossy(), act: .Search, label: "$label · ${counted(g.shown, "match", "matches")}"

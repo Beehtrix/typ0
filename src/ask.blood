@@ -17,7 +17,9 @@ priv const PRICES_MS: u64 = 2000
 /// A task of this many bytes has requirements that are easy to miss; one that is much longer is not repeated.
 priv const LONG_TASK: u64 = 1000
 priv const HUGE_TASK: u64 = 12_000
-priv const REVIEW: str = "This is an automatic check before the end, not a message from the user. Hold the finished work against each sentence of the task and of the files that it names as rules. Test now, in few steps, what you only assumed or tested with cases of your own, and fix what is wrong or missing. Leave nothing that was made for testing, and see that what has to run is running. Then give your final answer again, complete, without a word about this check."
+priv const REVIEW: str = "This is an automatic check before the end, not a message from the user. Compare the finished work with each sentence of the task and of the files that it names as rules, word for word: names, paths, formats, exact texts, and what has to be running. Look with one command at all that you have not seen in its final state, and test what you only assumed. Fix what differs, and leave nothing that was made for testing. If there was nothing to fix, answer only OK, and your last answer stands. Otherwise give it again, complete, without a word about this check."
+
+priv const PARTING: str = "This is an automatic note, not a message from the user. Your background jobs still run, and they end now, with your answer. If one of them has to go on for the user, stop it and start it with detach:true. Then answer only OK, and your last answer stands, or give it again if it has to change."
 
 /// One run: the agent counts per turn, and a schema may take several.
 priv struct Run {
@@ -34,6 +36,10 @@ priv struct Run {
     value: str = ""
     repairs: u64 = 0
     reviewed: bool = false
+    /// It has heard that its jobs end with it.
+    parted: bool = false
+    /// The answer from before such a message, which an OK confirms.
+    kept: std.bytes.Bytes = std.bytes.Bytes.new()
     steps: u64 = 0
     tries: u64 = 0
     warned: bool = false
@@ -217,12 +223,23 @@ priv fn Run.step(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env,
         }
     }
     x.speak(mut spoken)
-    if !ended || x.review() { return true }
+    if !ended { return true }
+    if !x.kept.is_empty() {
+        let previous = std.mem.take(mut x.kept)
+        if x.code == 0 && is_ok(std.text.from_utf8_lossy(x.text.view_of())) { x.text = previous }
+    }
+    if x.review() { return true }
     x.code == 0 && !x.schema.is_empty() && x.repair()
 }
 
 /// Nobody is here to say what is missing, so the model looks once itself. True when it does.
 priv fn Run.review(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    if x.code == 0 && !x.parted && x.agent.jobs_count() > 0 && x.agent.max_steps > x.agent.step {
+        x.parted = true
+        x.kept = std.mem.take(mut x.text)
+        x.again(PARTING.clone())
+        return true
+    }
     let task = x.args.prompt
     if x.reviewed || x.code != 0 || task.len() < LONG_TASK || x.agent.max_steps <= x.agent.step { return false }
     let changed = false
@@ -233,11 +250,14 @@ priv fn Run.review(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.En
     x.reviewed = true
     x.say(std.text.from_utf8_lossy(x.text.view_of()).trim_end())
     x.say("checking the work against the task")
+    x.kept = std.mem.take(mut x.text)
     let ask = REVIEW.clone()
     if task.len() <= HUGE_TASK { ask.push("\n\n<task>\n$task\n</task>") }
     x.again(ask)
     true
 }
+
+priv fn is_ok(text: str) -> bool { let t = text.trim_view(); t == "OK" || t == "OK." }
 
 /// Goes on in a new turn, with what is left of the limits.
 priv fn Run.again(mut x: Run, move text: str) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
