@@ -31,6 +31,12 @@ curl -fsSL https://typ0.sh/install.sh | sh
 
 On macOS and Linux, the [installer](tools/install.sh) verifies the download and installs to `~/.local/bin`. Make sure that directory is on your `PATH`. Run `typ0 upgrade` to update.
 
+Or use [Homebrew](https://github.com/galfrevn/homebrew-tap):
+
+```sh
+brew install galfrevn/tap/typ0
+```
+
 See [system requirements](site/public/install.md#check-the-target) or try a preview build for [Alpine Linux](tools/README.md#alpine-linux), [Android](tools/android/) or [Windows](tools/windows/).
 
 ## Quick start
