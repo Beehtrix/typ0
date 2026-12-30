@@ -3380,16 +3380,11 @@ needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             app_read_keys(mut ui, mut keys)
         }
         let now2 = app.sys.C.now_ms()
-        if ui.parser.pending() {
-            if ui.esc_deadline == 0 {
-                ui.esc_deadline = std.u64.saturating_add(now2, ESC_MS)
-            } else if now2 >= ui.esc_deadline {
-                ui.parser.flush(mut keys)
-                ui.esc_deadline = 0
-            }
-        } else {
+        if ui.esc_deadline > 0 && now2 >= ui.esc_deadline {
+            ui.parser.flush(mut keys)
             ui.esc_deadline = 0
         }
+        if !ui.parser.pending() { ui.esc_deadline = 0 } else if ui.esc_deadline == 0 { ui.esc_deadline = std.u64.saturating_add(now2, ESC_MS) }
         if !ui.parser.reply.is_empty() {
             let reply = std.mem.take(mut ui.parser.reply)
             if reply.starts_with(app.images.DRAWS) { ui.draws = true } else { app_theme_apply(mut ui, reply) }

@@ -418,6 +418,47 @@ static void keys(void) {
     close_session(pid, fd);
 }
 
+/* A slow link cuts a paste anywhere, and the end of one may never come. */
+static void paste(void) {
+    struct timespec from, to;
+    char what[64], text[64], sent[64];
+    int fd;
+    first_reply = last_reply = ANSWER;
+    pid_t pid = open_session("paste", "", &fd);
+    for (int at = 1; at < 28; at += at == 6 || at == 14 ? 8 : 1) { /* in each marker, and once between them */
+        snprintf(what, sizeof what, "a paste cut after %d bytes is one message", at);
+        snprintf(text, sizeof text, "\33[200~cut %02d\rline two\r\33[201~", at);
+        snprintf(sent, sizeof sent, "cut %02d\\nline two", at);
+        dprintf(fd, "%.*s", at, text);
+        usleep(100000);
+        type(fd, text + at);
+        check(shows(fd, "line two", 5), "it shows in the composer", seen);
+        type(fd, "\r");
+        check(shows(fd, "finished.", 10) && strstr(last_request, sent), what, last_request);
+    }
+    usleep(1200000); /* an esc right after a turn is for the turn */
+    clock_gettime(CLOCK_MONOTONIC, &from);
+    type(fd, "\33");
+    int shown = shows(fd, "esc again", 5);
+    clock_gettime(CLOCK_MONOTONIC, &to);
+    check(shown && (to.tv_sec - from.tv_sec) * 1000 + (to.tv_nsec - from.tv_nsec) / 1000000 < 1000, "esc alone does not wait for more", seen);
+    for (int i = 0; i < 2; i++) {
+        *last_request = 0;
+        type(fd, "\33[200~never-sent\rnor this\r");
+        usleep(150000);
+        type(fd, i ? "\33[99;5u" : "\3");
+        usleep(150000);
+        type(fd, "after it\r");
+        check(shows(fd, "finished.", 10) && strstr(last_request, "after it") && !strstr(last_request, "never-sent"), "ctrl+c ends a paste without an end", last_request);
+    }
+    *last_request = 0;
+    type(fd, "\33[200~left alone\rit ends\r\33[20");
+    check(shows(fd, "it ends", 5) && !*last_request, "and so does silence, which keeps the text", seen);
+    type(fd, "\r");
+    check(shows(fd, "finished.", 10) && strstr(last_request, "left alone\\nit ends\\n\""), "for the next enter", last_request);
+    close_session(pid, fd);
+}
+
 static void page(void) {
     char calls[1024];
     snprintf(calls, sizeof calls, CALL("0", "fetch", "{\\\"url\\\":\\\"http://127.0.0.1:%d/page\\\"}") FINISH("tool_calls"), port);
@@ -1632,7 +1673,7 @@ static const struct {
     {"wire", wire},
     {"hostile", hostile},
 #endif
-    {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
+    {"headless", headless}, {"interactive", interactive}, {"keys", keys}, {"paste", paste}, {"page", page}, {"moved", moved}, {"comment", comment}, {"long", long_reply}, {"undo", undo}, {"many", undo_many},
     {"diff", diff}, {"resume", resume}, {"bang", bang}, {"theme", theme}, {"earlier", earlier}, {"script", script}, {"upgrade", upgrade}, {"each", each}, {"stuck", stuck}, {"left", left}, {"thinking", thinking}, {"repeats", repeats}, {"loops", loops}, {"broken-edits", broken_edits}, {"habits", habits}, {"job-wait", job_wait}, {"own-check", own_check}, {"messages", messages}, {"slow", slow}, {"nowhere", nowhere}, {"review", review}, {"rules", rules}, {"hooks", hooks}, {"back", back}, {"thoughts", thoughts}, {"reviews", reviews}, {"fitting", fitting}, {"again", again}, {"budget", budget},
     {"search", web_search}, {"secrets", secrets}, {"pr", pull_request},
     {"tricks", tricks}, {"git-settings", git_settings}, {"other-git", other_git}, {"strict", strict},

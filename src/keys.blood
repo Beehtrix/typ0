@@ -41,13 +41,26 @@ pub enum Key {
     FocusOut
 }
 
-pub struct Parser { pub buf: std.bytes.Bytes, pub pasting: bool = false, priv scan: u64 = 0, pub reply: str = "" }
+pub struct Parser {
+    pub buf: std.bytes.Bytes
+    pub pasting: bool = false
+    priv scan: u64 = 0
+    pub reply: str = ""
+    /// Calls of `flush` since the last input.
+    priv quiet: u64 = 0
+    /// `flush` gave the last input, a lone ESC, as a key.
+    priv esc: bool = false
+}
 
 @overflow(wrap)
 pub fn Parser.new() -> Parser { Parser { buf: std.bytes.Bytes.new() } }
 
 const ESC: u8 = 0x1b
 const BEL: u8 = 0x07
+priv const PASTE: str = "\x1b[200~"
+priv const PASTE_END: str = "\x1b[201~"
+/// After so many calls of `flush`, about 2 s, the rest of a paste does not come any more.
+priv const GONE: u64 = 66
 
 @overflow(wrap)
 priv fn key_num(x: u64, d: u64) -> u64 {
@@ -100,28 +113,55 @@ priv fn key_mods(raw: u64) -> u64 {
 
 @overflow(wrap)
 pub fn Parser.feed(mut p: Parser, data: [u8], mut out: Vec<Key>) {
-    if data.len() > 0 { p.buf.push_bytes(data) }
+    if data.len() > 0 {
+        if p.esc && std.bytes.starts_with(data, PASTE[1..]) { p.buf.push_byte(ESC) }
+        // A terminal sends all of a paste before the next key, so the rest of this one is lost.
+        if p.pasting && p.quiet > 0 && key_is_cancel(data) { key_paste_over(mut p, mut out) }
+        p.esc = false
+        p.quiet = 0
+        p.buf.push_bytes(data)
+    }
     key_process(mut p, mut out)
 }
 
-/// Call after about 30 ms without input: a lone ESC becomes Key.Esc.
+/// Whether `data` is Ctrl+C and nothing else.
+@overflow(wrap)
+priv fn key_is_cancel(data: [u8]) -> bool {
+    let p = Parser.new()
+    let out: Vec<Key> = []
+    p.buf.push_bytes(data)
+    key_one(mut p, mut out) == data.len() && out.len() == 1 && out[0] is .Ctrl(c) && c == 'c'
+}
+
+/// Call after about 30 ms without input, and again while `pending`: a lone ESC becomes Key.Esc. A paste, or the start of its marker, waits
+/// until it is `GONE`.
 @overflow(wrap)
 pub fn Parser.flush(mut p: Parser, mut out: Vec<Key>) {
-    if p.pasting { return }
-    if p.buf.len() == 0 { return }
-    let b = p.buf.view_of()
-    if b.len() == 1 && b[0] == ESC {
-        p.buf.clear()
+    p.quiet += 1
+    let n = p.buf.len()
+    if p.quiet < GONE && (p.pasting || (n > 1 && std.bytes.starts_with(PASTE, p.buf))) { return }
+    if p.pasting {
+        key_paste_over(mut p, mut out)
+    } else if n == 1 && p.buf.byte(0) == ESC {
+        p.esc = true
         out.push(Key.Esc)
-        return
     }
     p.buf.clear()
+}
+
+/// Gives what has come of a paste without an end.
+@overflow(wrap)
+priv fn key_paste_over(mut p: Parser, mut out: Vec<Key>) {
+    // An empty one would ask for the picture of the clipboard.
+    if p.scan > 0 { key_push_paste(p.buf, p.scan, mut out) }
+    p.buf.clear()
+    p.pasting = false
     p.scan = 0
 }
 
-/// True while an unfinished escape sequence is buffered.
+/// True while an unfinished escape sequence or paste is buffered.
 @overflow(wrap)
-pub fn Parser.pending(p: Parser) -> bool { p.buf.len() > 0 }
+pub fn Parser.pending(p: Parser) -> bool { p.pasting || p.buf.len() > 0 }
 
 @overflow(wrap)
 priv fn key_process(mut p: Parser, mut out: Vec<Key>) {
@@ -144,20 +184,17 @@ priv fn key_paste_step(mut p: Parser, mut out: Vec<Key>) -> bool {
     let i: u64 = p.scan
     while i < n {
         let hit = std.bytes.find_byte(b, i, n, ESC)
-        if hit >= n {
-            p.scan = n
-            return false
-        }
-        if n - hit <= 5 {
-            p.scan = hit
-            return false
-        }
-        if b[hit + 1] == '[' && b[hit + 2] == '2' && b[hit + 3] == '0' && b[hit + 4] == '1' && b[hit + 5] == '~' {
+        if hit >= n { break }
+        if std.bytes.starts_with(b[hit..], PASTE_END) {
             key_push_paste(b, hit, mut out)
             p.buf.consume(hit + 6)
             p.pasting = false
             p.scan = 0
             return true
+        }
+        if std.bytes.starts_with(PASTE_END, b[hit..]) {
+            p.scan = hit
+            return false
         }
         i = hit + 1
     }
