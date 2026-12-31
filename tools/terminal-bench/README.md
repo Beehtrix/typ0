@@ -2,6 +2,8 @@
 
 Compare five coding agents in Linux x86-64 containers using [Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1) and [Harbor](https://docs.harborframework.com). This is a subset of the suite.
 
+The [December 2026 results](results/) include all 360 attempts and a separate 63-attempt comparison of the release with a later build. Each CSV lists task checksums and recorded token counts. Raw sessions stay private.
+
 ## Reproduce
 
 Install Docker and uv. Put the project’s Linux x86-64 build in `dist`. Set `PIKACHU_BINARY` to the Linux x86-64 executable from Pikachu 1.1.2. Export `OPENROUTER_API_KEY` with a provider spending limit. Keep the output folder private because Harbor saves full sessions and commands.

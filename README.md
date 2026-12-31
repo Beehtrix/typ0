@@ -128,6 +128,13 @@ Time and memory are medians of 11 shuffled launches per agent on an Apple M3 Pro
 
 [Explore the charts](https://typ0.sh/#bench) · [Reproduce the comparison](site/README.md#benchmarks) · [Raw data](site/bench/compare.json)
 
+We also ran five agents on [two Terminal-Bench 2.1 subsets](tools/terminal-bench/results/). Across three passes, v0.2.9 had the lowest median execution time with both models. Setup and verification time are excluded. Failures count toward the median.
+
+| Model | Tasks | Passed | Median execution | Most passes |
+| --- | ---: | ---: | ---: | --- |
+| GLM 5.3 FlashX | 21 | 54/63 | 46.9 s | Pi and OpenCode, 55/63 |
+| Mistral 5 Flash | 3 | 6/9 | 23.3 s | Pi, 8/9 |
+
 ## Build from source
 
 You'll need [Blood](https://blood-lang.org) 0.0.26 and LLVM 23. See [the Linux setup script](tools/ci/setup.sh) for system dependencies.
