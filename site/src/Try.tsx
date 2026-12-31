@@ -4,10 +4,9 @@ import { EV, Host } from "./term/host"
 
 const SPAN = 12_000 // ms of history in the trace
 const LANES = [["keys", EV.stdin], ["model", EV.net], ["shell", EV.proc], ["timer", 0]] as const
-const THEME = { background: "#0c0c0c", foreground: "#e3e1dd", cursor: "#dc1f3a", selectionBackground: "#dc1f3a66" }
 type Wake = { at: number; events: number }
 
-function trace(wakes: Wake[]) {
+function trace(wakes: Wake[], red: string) {
   const canvas = document.querySelector<HTMLCanvasElement>(".trace canvas")!, c = canvas.getContext("2d")!
   let raf = 0, last = 0, visible = false
   const draw = (now: number) => {
@@ -23,7 +22,7 @@ function trace(wakes: Wake[]) {
     for (let i = 0; i < LANES.length; i++) for (let x = i % 2 * 3; x < w; x += 6) c.fillRect(x, row * (i + .5) - .5, 1, 1)
     for (const { at, events } of wakes) LANES.forEach(([, bit], i) => {
       if (bit ? !(events & bit) : events) return
-      c.fillStyle = bit ? "#dc1f3a" : "#77736c"
+      c.fillStyle = bit ? red : "#77736c"
       c.fillRect(Math.round(w - (now - at) / SPAN * w), row * i + 3, 2, row - 6)
     })
   }
@@ -33,11 +32,13 @@ function trace(wakes: Wake[]) {
 
 export function start(box: HTMLElement, module: WebAssembly.Module, tick: () => void) {
   const screen = box.querySelector<HTMLElement>(".term-screen")!
+  const red = getComputedStyle(box).getPropertyValue("--bs-red").trim()
+  const theme = { background: "#0c0c0c", foreground: "#e3e1dd", cursor: red, selectionBackground: red + "66" }
   let host: Host | undefined
   const term = new Terminal({
     fontFamily: '"Open Mono", Menlo, monospace', fontSize: innerWidth < 560 ? 11 : 14, lineHeight: 1.25, convertEol: true, scrollback: 2000,
     cursorBlink: true, cursorInactiveStyle: "outline", fontWeightBold: "700",
-    theme: THEME,
+    theme,
   })
   const fit = new FitAddon()
   term.loadAddon(fit)
@@ -77,19 +78,26 @@ export function start(box: HTMLElement, module: WebAssembly.Module, tick: () => 
   term.parser.registerOscHandler(10, data => {
     const [foreground, background, cursor] = data.split(";")
     if (!background || !cursor) return false
-    term.options.theme = { ...THEME, foreground, background, cursor, selectionBackground: cursor + "66" }
-    term.options.minimumContrastRatio = background === THEME.background ? 1 : 3
+    term.options.theme = { ...theme, foreground, background, cursor, selectionBackground: cursor + "66" }
+    term.options.minimumContrastRatio = background === theme.background ? 1 : 3
     box.style.setProperty("--ground", background)
     return true
   })
   let ended: (() => void) | null = null
+  // A sample must never submit a prompt the visitor has started typing.
+  let interactive = false
   term.onData(data => {
+    // xterm reports focus and background color before the first keystroke.
+    if (!interactive && data !== "\x1b[I" && data !== "\x1b[O" && !data.startsWith("\x1b]11;rgb:")) {
+      interactive = true
+      document.querySelectorAll<HTMLButtonElement>(".sample").forEach(b => b.disabled = true)
+    }
     if (ended) { ended(); return }
     if (data.length === 1 || data === "\x7f") tick()
     host?.type(data)
   })
   const wakes: Wake[] = []
-  trace(wakes)
+  trace(wakes, red)
   async function run() {
     while (true) {
       const next: Host = new Host(term, host?.left)
@@ -113,6 +121,6 @@ export function start(box: HTMLElement, module: WebAssembly.Module, tick: () => 
   box.dataset.state = "live"
   return (command?: string) => {
     term.focus()
-    if (command) term.input(command + "\r")
+    if (command && !interactive) host?.type(command + "\r")
   }
 }

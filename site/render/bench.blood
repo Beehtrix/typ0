@@ -64,11 +64,15 @@ priv fn chart_row(a: Agent, base: Agent, largest: Vec<f64>, first: bool) -> str 
         widths.push("${fixed(value(a, i) * 100.0 / largest[i], 3)}%")
         labels.push(measure(a, i))
     }
-    let slug = std.text.ascii_lower_str(a.name).replace(" ", "")
-    let icon = if first { "./favicon.svg" } else { "./agents/$slug.svg" }
+    let icon = if first {
+        "<svg viewBox=\"-341 -1776 1792 1792\" fill=\"white\" aria-hidden=\"true\"><use href=\"#zero\"/></svg>"
+    } else {
+        let slug = std.text.ascii_lower_str(a.name).replace(" ", "")
+        "<img src=\"./agents/$slug.svg\" loading=\"lazy\" width=\"19\" height=\"19\" alt=\"\">"
+    }
     """
         <div class="bs-row-text">
-          <span class="bs-lbl"><img src="$icon" loading="lazy" width="19" height="19" alt="">${a.name}</span>
+          <span class="bs-lbl">$icon${a.name}</span>
           <span class="bs-fb-wrap" aria-hidden="true"><span class="bs-fb-fill" data-widths="${widths[1]}|${widths[2]}" style="width:${widths[0]}"></span><span class="bs-fb-void"></span></span>
           <span class="bs-cell-right bs-gain" data-values="${gains[1]}|${gains[2]}">${gains[0]}</span>
           <span class="bs-cell-right bs-val-blood" data-values="${labels[1]}|${labels[2]}">${labels[0]}</span>

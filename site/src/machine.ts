@@ -1,0 +1,357 @@
+import { advance } from "./blood/Spring"
+import { portal } from "./portal"
+import { computer } from "./computer"
+import { playSfx } from "./blood/bloodSfx"
+import { beat, machineSound } from "./machineSound"
+
+const vertex = `#version 300 es
+void main() {
+  vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);
+  gl_Position=vec4(p,0.,1.);
+}`
+
+function program(gl: WebGL2RenderingContext, fragment: string) {
+  const shader = gl.createProgram()!
+  for (const [type, code] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
+    const part = gl.createShader(type)!
+    gl.shaderSource(part, code)
+    gl.compileShader(part)
+    gl.attachShader(shader, part)
+    gl.deleteShader(part)
+  }
+  gl.linkProgram(shader)
+  if (!gl.getProgramParameter(shader, gl.LINK_STATUS)) {
+    throw Error(gl.getAttachedShaders(shader)?.map(s => gl.getShaderInfoLog(s)).join(" ") || gl.getProgramInfoLog(shader)!)
+  }
+  const locations = new Map<string, WebGLUniformLocation>()
+  const uniform = (name: string) => {
+    if (!locations.has(name)) locations.set(name, gl.getUniformLocation(shader, name)!)
+    return locations.get(name)!
+  }
+  return { shader, uniform }
+}
+
+const clamp = (x: number) => Math.max(0, Math.min(1, x))
+const still = matchMedia("(prefers-reduced-motion: reduce)")
+
+function debris(x: number, y: number) {
+  const restore: (() => void)[] = []
+  const title = document.querySelector(".hero-title")!
+  const letters: HTMLElement[] = []
+  const walker = document.createTreeWalker(title, NodeFilter.SHOW_TEXT)
+  const nodes: Node[] = []
+  while (walker.nextNode()) nodes.push(walker.currentNode)
+  for (const node of nodes) {
+    if (node.parentElement!.matches("em")) {
+      letters.push(node.parentElement!)
+      continue
+    }
+    const group = document.createElement("span")
+    group.style.display = "contents"
+    for (const char of node.textContent!) {
+      if (char === " ") { group.append(char); continue }
+      const letter = document.createElement("span")
+      letter.style.display = "inline-block"
+      letter.textContent = char
+      group.append(letter)
+      letters.push(letter)
+    }
+    node.parentNode!.replaceChild(group, node)
+    restore.push(() => group.replaceWith(node))
+  }
+
+  const targets = [...letters.reverse(), ...document.querySelectorAll<HTMLElement>(
+    ".hero-kicker,.masthead > a,.masthead .bs-lockup,.community > *,.hero-actions p,.try-link,.bs-install-bar,.start-pages,.start-hosts,.bs-hero .wave a"
+  )]
+  const pieces = targets.flatMap((el, i) => {
+    const r = el.getBoundingClientRect()
+    if (!r.width || !r.height || r.top > innerHeight || r.bottom < 0) return []
+    const dx = r.left + r.width/2 - x, dy = r.top + r.height/2 - y
+    const distance = Math.min(1, Math.hypot(dx, dy) / innerWidth)
+    const delay = i < letters.length ? i * .225 : 1.6 + distance * 3 + (i%4)*.42
+    const duration = 1.8 + distance * .68
+    const frames = Array.from({ length: 41 }, (_, j) => {
+      const t = j / 40, pull = t*t*(3-2*t)
+      const a = (dy > Math.abs(dx)*.65 ? 1 : -1)*pull*(.37 + pull**3*1.14)
+      const radius = 1 - pull
+      const sx = (dx*Math.cos(a)-dy*Math.sin(a))*radius - dx
+      const sy = (dy*Math.cos(a)+dx*Math.sin(a))*radius - dy
+      return {
+        translate: sx+"px "+sy+"px", rotate: (a*(1+i%3*.42))+"rad",
+        scale: (1-pull*.73-t**12*.27)+" "+(1-pull),
+        filter: "brightness("+(1+.96*pull)+")",
+      }
+    })
+    return [{ el, frames, delay, duration }]
+  })
+  const motions = pieces.map(({el, frames, delay, duration}) => {
+    const animation = el.animate(frames, { duration: duration*1000, delay: delay*1000, fill:"forwards", composite:"add" })
+    animation.pause()
+    restore.push(() => animation.cancel())
+    return { animation, delay, end: delay + duration }
+  })
+  let stream: ReturnType<typeof waveStream> | undefined
+  let done = false
+  return {
+    move(seconds: number) {
+      if (done && seconds >= 9.2) return
+      done = seconds >= 9.2
+      if (!stream && seconds >= 5) {
+        stream = waveStream(x,y)
+        restore.push(stream.reset)
+      }
+      stream?.move(seconds-5)
+      for (const {animation, delay, end} of motions) {
+        const time = 1000 * Math.min(end, Math.max(delay, seconds))
+        if (animation.currentTime !== time) animation.currentTime = time
+      }
+    },
+    reset: () => restore.forEach(fn => fn()),
+  }
+}
+
+// Feed the crest into the glass strip by strip without touching the live wave.
+function waveStream(x: number, y: number) {
+  const wave = document.querySelector<HTMLCanvasElement>(".bs-hero .wave canvas")!
+  const r = wave.getBoundingClientRect()
+  const headline = document.querySelector<HTMLElement>(".headline")!
+  const top = headline.getBoundingClientRect().top
+  headline.style.setProperty("--glass",x+"px "+(y-top)+"px")
+  const strips: HTMLCanvasElement[] = []
+  if (r.top < innerHeight) {
+    for (let left = 0; left < r.width; left+=32) {
+      const slice = document.createElement("canvas")
+      slice.setAttribute("aria-hidden","true")
+      const ratio = wave.width/r.width
+      slice.width = Math.round(Math.min(32,r.width-left)*ratio)
+      slice.height = wave.height
+      slice.getContext("2d")!.drawImage(wave,-left*ratio,0)
+      slice.style.cssText = "left:"+left+"px;width:"+slice.width/ratio+"px"
+      strips.push(slice)
+    }
+    wave.parentElement!.append(...strips)
+    wave.style.visibility = "hidden"
+  }
+  return {
+    move(t: number) {
+      const sky = clamp((t-1.45)/2.5)
+      const rest = 1-sky*sky*(3-2*sky)
+      headline.style.setProperty("--sky",String(rest))
+      headline.style.setProperty("--horizon",String(rest*rest))
+      strips.forEach((slice,i) => {
+        const dx = x-r.left-i*32-16, dy = y-r.top-r.height/2
+        const u = clamp((t-2*Math.abs(dx)/r.width-(i%3)*.087)/1.84)
+        const k = u*u*(3-2*u)
+        slice.style.transform = "translate("+(dx*k)+"px,"+(dy*k+Math.sin(u*Math.PI)*Math.abs(dx)*.23)+"px) rotate("+(-u*dx*.065)+"deg) scale("+(1-k)+")"
+      })
+    },
+    reset() {
+      for (const key of ["--glass","--sky","--horizon"]) headline.style.removeProperty(key)
+      strips.forEach(slice => slice.remove())
+      wave.style.removeProperty("visibility")
+    },
+  }
+}
+
+function createScreen(image: HTMLImageElement) {
+  const canvas = document.createElement("canvas")
+  canvas.setAttribute("aria-hidden", "true")
+  const gl = canvas.getContext("webgl2", { premultipliedAlpha:false, antialias:false, depth:false })
+  if (!gl) return
+  const {shader, uniform} = program(gl, computer+portal)
+  gl.useProgram(shader)
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+  const upload = () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+  if (image.naturalWidth) upload()
+  else {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    image.addEventListener("load", upload, { once:true })
+  }
+  return { canvas, gl, uniform }
+}
+
+let screen: ReturnType<typeof createScreen>
+let closePrevious: (() => void) | undefined
+
+// Hover and the portal share one WebGL context.
+let rest: (() => void) | undefined
+
+function mount(orbit: HTMLElement) {
+  if (!screen || screen.gl.isContextLost()) screen = createScreen(orbit.querySelector("img")!)
+  if (!screen) return
+  const {gl, canvas, uniform} = screen
+  const ratio = Math.min(2, devicePixelRatio)
+  canvas.width = Math.round(orbit.clientWidth*ratio)
+  canvas.height = Math.round(orbit.clientHeight*ratio)
+  gl.viewport(0,0,canvas.width,canvas.height)
+  gl.uniform2f(uniform("resolution"),canvas.width,canvas.height)
+  gl.uniform3f(uniform("camera"),canvas.width/2,canvas.height/2,canvas.width/280)
+  gl.uniform2f(uniform("tilt"),0,0)
+  for (const name of ["time","press","boot","intake","pulse","face","storm","dive","blackout"]) gl.uniform1f(uniform(name),0)
+  canvas.style.removeProperty("opacity")
+  orbit.append(canvas)
+  return screen
+}
+
+export function follow(orbit: HTMLElement, first: PointerEvent) {
+  let pitch = {x:0, v:0}, yaw = pitch
+  let x = 0, y = 0, frame = 0, last = 0
+  const reset = () => {
+    if (!rest) return
+    cancelAnimationFrame(frame)
+    screen?.canvas.remove()
+    pitch = yaw = {x:0, v:0}
+    x = y = frame = 0
+    rest = undefined
+  }
+  function draw(now: number) {
+    const {gl, uniform} = screen!
+    const dt = Math.min(.05, (now-last)/1000)
+    last = now
+    pitch = advance(pitch.x, pitch.v, y, dt, .38)
+    yaw = advance(yaw.x, yaw.v, x, dt, .38)
+    const settled = Math.abs(pitch.x-y)+Math.abs(yaw.x-x)<.0003
+    if (gl.isContextLost() || (settled && !x && !y)) return reset()
+    gl.uniform2f(uniform("tilt"), yaw.x, pitch.x)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    frame = settled ? 0 : requestAnimationFrame(draw)
+  }
+  function move(e: PointerEvent) {
+    if (e.pointerType !== "mouse" || closePrevious || still.matches || !orbit.matches(":hover")) return
+    const r = orbit.getBoundingClientRect()
+    const u = (e.clientX-r.left)/r.width, v = (e.clientY-r.top)/r.height
+    // Ease back to the printed switch as the pointer approaches it.
+    const amount = clamp((Math.hypot(u-.547,(v-.748)*.54)-.05)*7)
+    x = (u-.5)*.18*amount
+    y = (.5-v)*.13*amount
+    if (!rest) {
+      if (!amount || !mount(orbit)) return
+      rest = reset
+    }
+    if (!frame) frame = requestAnimationFrame(draw)
+  }
+  orbit.onpointermove = move
+  orbit.onpointerleave = () => {
+    x = y = 0
+    if (rest && !frame) frame = requestAnimationFrame(draw)
+  }
+  still.addEventListener("change", reset)
+  window.addEventListener("resize", reset)
+  window.addEventListener("blur", reset)
+  move(first)
+}
+
+export async function machine(power: HTMLButtonElement, started: number, signal: AbortSignal) {
+  if (signal.aborted) return
+  rest?.()
+  closePrevious?.()
+  const orbit = power.parentElement!
+  const display = mount(orbit)
+  if (!display) { power.hidden = true; return }
+  const {canvas, gl, uniform} = display
+  const quiet = still.matches
+  const hold = 6
+  const audio = machineSound(Math.max(0,hold-(performance.now()-started)/1000))
+  const r = orbit.getBoundingClientRect()
+  const smooth = (t: number) => { const u = clamp(t); return u*u*(3-2*u) }
+  let objects: ReturnType<typeof debris> | undefined
+  let frame = 0, timer = 0, running = false, flying = false
+  const idle = getComputedStyle(orbit).transform
+  const image = orbit.querySelector("img")!
+  await new Promise<void>(resolve => {
+    function restore() {
+      objects?.reset()
+      objects = undefined
+      orbit.classList.remove("portal")
+      orbit.style.removeProperty("transform")
+      orbit.style.removeProperty("opacity")
+      image.style.removeProperty("opacity")
+    }
+    function finish() {
+      clearTimeout(timer)
+      closePrevious = undefined
+      signal.removeEventListener("abort", finish)
+      cancelAnimationFrame(frame)
+      audio.stop()
+      if (!running && !document.hidden) playSfx("release")
+      restore()
+      canvas.remove()
+      canvas.className = ""
+      canvas.width = canvas.height = 1
+      resolve()
+    }
+    function fly(t: number) {
+      if (!flying) {
+        flying = true
+        orbit.style.opacity = "0"
+        canvas.className = "flight"
+        document.body.append(canvas)
+        const ratio = Math.min(devicePixelRatio,Math.sqrt(1150000/(innerWidth*innerHeight)))
+        canvas.width = Math.round(innerWidth*ratio)
+        canvas.height = Math.round(innerHeight*ratio)
+        gl.viewport(0,0,canvas.width,canvas.height)
+        gl.uniform2f(uniform("resolution"),canvas.width,canvas.height)
+      }
+      const face = smooth((t-9.25)/1.68)
+      const zoom = clamp((t-11)/1.65)
+      const ratio = canvas.width/innerWidth
+      const size = Math.min(innerWidth,innerHeight)
+      const width = r.width*(1-face)+face*size*1.14
+      const x = (r.left+r.width*.5)*(1-face)+face*innerWidth*.5
+      const y = (r.top+r.height*.5)*(1-face)+face*innerHeight*.5
+      gl.uniform3f(uniform("camera"),x*ratio,canvas.height-y*ratio,width*ratio/280*Math.exp(zoom*zoom*2.46))
+      gl.uniform2f(uniform("tilt"),.41*face,.105*face)
+      gl.uniform1f(uniform("face"),face)
+      gl.uniform1f(uniform("dive"),smooth((t-12.02)/.82))
+      gl.uniform1f(uniform("blackout"),smooth((t-13.83)/.45))
+      if (t>=14.3) {
+        if (objects) restore()
+        canvas.style.opacity = String(1-smooth((t-14.3)/.8))
+      }
+    }
+    function ingest(t: number, pulse: number) {
+      objects?.move(t)
+      const pressure = smooth((t-1.7)/6.5)*(1-smooth((t-8.55)/.7))
+      const shock = pressure*(.4+.6*pulse)
+      const bolts = smooth((t-3.7)/3.8)*(1-smooth((t-10.7)/.85))
+      gl.uniform1f(uniform("storm"),bolts)
+      if (t>=9.25) return fly(t)
+      const shake = Math.min(8,r.width*.021)*shock
+      const x = shake*(Math.sin(t*72)+.45*Math.cos(t*113))
+      const y = shake*(Math.sin(t*87)+.23*Math.sin(t*129))
+      const roll = 2.5*shock*Math.sin(t*47)
+      orbit.style.setProperty("transform",(idle==="none" ? "" : idle)+" translate("+x+"px,"+y+"px) rotate("+roll+"deg)","important")
+      image.style.opacity = String(1-smooth((t-8.4)/.85))
+      gl.uniform2f(uniform("tilt"),.045*shock*Math.sin(t*35),.03*shock*Math.cos(t*41))
+    }
+    function tick(now: number) {
+      const elapsed = Math.max(0,(now-started)/1000)
+      const t = elapsed-hold
+      if (gl.isContextLost() || t>=15.1) return finish()
+      const pulse = quiet || t<0 ? 0 : Math.exp(-7*((t/beat)%1))
+      if (t>=0 && !running) {
+        running = true
+        orbit.classList.add("portal")
+        if (!quiet) {
+          objects = debris(r.left+r.width*.427,r.top+r.height*.428)
+          audio.start()
+        }
+      }
+      if (running && !quiet) ingest(t,pulse)
+      gl.uniform1f(uniform("intake"),quiet ? Number(running) : clamp(t/.74))
+      gl.uniform1f(uniform("pulse"),pulse)
+      gl.uniform1f(uniform("time"),quiet ? 1 : elapsed)
+      gl.uniform1f(uniform("boot"),quiet ? 0 : clamp((elapsed-.48)/(hold-.48)))
+      gl.uniform1f(uniform("press"),quiet ? 1 : clamp(elapsed/.09))
+      gl.drawArrays(gl.TRIANGLES,0,3)
+      if (!quiet) frame = requestAnimationFrame(tick)
+      else if (running) timer = window.setTimeout(finish,2500)
+      else timer = window.setTimeout(() => tick(performance.now()),-t*1000)
+    }
+    closePrevious = finish
+    signal.addEventListener("abort", finish)
+    tick(performance.now())
+  })
+}

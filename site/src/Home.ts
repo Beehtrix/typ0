@@ -1,7 +1,7 @@
 import { wave } from "./Wave"
 import { scale } from "./Scale"
 import { jumps } from "./blood/Jump"
-import { clicks, drop, isSfxMuted, playSfx, toggleSfxMuted } from "./blood/bloodSfx"
+import { clicks, playSfx } from "./blood/bloodSfx"
 
 const element = (selector: string) => document.querySelector<HTMLElement>(selector)!
 const still = matchMedia("(prefers-reduced-motion: reduce)")
@@ -79,7 +79,7 @@ function tabs() {
 }
 
 function terminal() {
-  const box = element(".term"), launch = element(".launch"), size = element(".term-size")
+  const box = element(".term"), launch = document.querySelector<HTMLButtonElement>(".launch")!, size = element(".term-size")
   const samples = document.querySelectorAll<HTMLButtonElement>(".sample")
   const expand = (big: boolean) => {
     box.toggleAttribute("data-big", big)
@@ -94,13 +94,10 @@ function terminal() {
     samples.forEach(b => b.disabled = true)
     return
   }
-  let focus: ((command?: string) => void) | undefined
-  const open = async (command?: string) => {
-    if (focus) { focus(); return }
-    if (box.dataset.state === "loading") return
+  const boot = async () => {
     box.dataset.state = "loading"
     launch.textContent = "Starting terminal…"
-    samples.forEach(b => b.disabled = true)
+    launch.disabled = true
     const css = document.createElement("link")
     css.rel = "stylesheet"
     css.href = "./xterm.css"
@@ -114,17 +111,28 @@ function terminal() {
         }),
         document.fonts.load('14px "Open Mono"'), document.fonts.load('700 14px "Open Mono"'),
       ])
-      focus = start(box, module, () => playSfx("tick"))
-      focus(command)
+      return start(box, module, () => playSfx("tick"))
     } catch (error) {
       console.error(error)
       box.dataset.state = "failed"
       css.remove()
       launch.textContent = "Could not start the terminal. Try again ↵"
       element(".term-screen").replaceChildren(launch)
-      samples.forEach(b => b.disabled = false)
+      launch.disabled = false
+      ready = undefined
     }
   }
+  let ready: ReturnType<typeof boot> | undefined
+  const open = async (command?: string) => {
+    const focus = await (ready ??= boot())
+    focus?.(command)
+  }
+  const nearby = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return
+    nearby.disconnect()
+    if (box.dataset.state === "idle") ready = boot()
+  }, { rootMargin: "360px 0px" })
+  nearby.observe(box)
   launch.onclick = () => open()
   size.onclick = () => { expand(!box.hasAttribute("data-big")); void open() }
   window.addEventListener("keydown", e => {
@@ -137,21 +145,12 @@ function terminal() {
   document.querySelectorAll<HTMLAnchorElement>('a[href="#try"]').forEach(a => a.onclick = e => {
     if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) void open()
   })
-  const deepLink = () => { if (location.hash === "#try" && !focus) void open() }
+  const deepLink = () => { if (location.hash === "#try") void open() }
   window.addEventListener("hashchange", deepLink)
   deepLink()
 }
 
-function controls() {
-  const sound = element("button.bs-corner-btn")
-  const sync = (muted: boolean) => {
-    sound.toggleAttribute("data-muted", muted)
-    sound.ariaPressed = String(!muted)
-    sound.ariaLabel = sound.title = muted ? "Unmute sound effects" : "Mute sound effects"
-  }
-  sync(isSfxMuted())
-  sound.onclick = () => sync(toggleSfxMuted())
-  element(".bs-lockup").onpointerenter = drop
+function copyCommands() {
   document.querySelectorAll<HTMLElement>(".start-command").forEach(button => {
     const line = button.querySelector<HTMLElement>(".start-line")!
     const hint = button.querySelector<HTMLElement>(".bs-copy")!
@@ -178,8 +177,58 @@ document.querySelectorAll<HTMLCanvasElement>(".wave canvas").forEach(wave)
 clicks()
 jumps()
 tabs()
-controls()
+copyCommands()
 terminal()
+
+const power = document.querySelector<HTMLButtonElement>(".power")!
+if ("WebGL2RenderingContext" in window) {
+  power.hidden = false
+  const orbit = power.parentElement!
+  orbit.onpointermove = e => {
+    if (e.pointerType !== "mouse" || still.matches || active) return
+    orbit.onpointermove = null
+    void import("./machine").then(({ follow }) => follow(orbit, e)).catch(error => console.error(error))
+  }
+  let active: AbortController | undefined
+  const push = () => {
+    if (active) return
+    const press = active = new AbortController()
+    const started = performance.now()
+    power.toggleAttribute("data-down", true)
+    playSfx("power")
+    void import("./machine").then(({ machine }) => machine(power, started, press.signal))
+      .catch(error => console.error(error))
+      .finally(() => { if (active === press) cancel() })
+  }
+  const cancel = () => {
+    if (!active) return
+    active.abort()
+    active = undefined
+    power.removeAttribute("data-down")
+  }
+  const release = () => {
+    power.removeAttribute("data-down")
+    if (!orbit.classList.contains("portal")) cancel()
+  }
+  power.onpointerdown = e => {
+    if (!e.isPrimary || e.button || active) return
+    power.setPointerCapture(e.pointerId)
+    push()
+  }
+  power.onpointerup = power.onpointercancel = power.onlostpointercapture = release
+  power.onkeydown = e => {
+    if (e.key !== " " && e.key !== "Enter") return
+    e.preventDefault()
+    if (!e.repeat) push()
+  }
+  power.onkeyup = e => { if (e.key === " " || e.key === "Enter") release() }
+  power.onblur = release
+  power.oncontextmenu = e => e.preventDefault()
+  window.addEventListener("keydown", e => { if (e.key === "Escape") cancel() })
+  for (const event of ["blur", "resize", "scroll", "pagehide"]) window.addEventListener(event, cancel)
+  document.addEventListener("visibilitychange", cancel)
+  still.addEventListener("change", cancel)
+}
 
 if (!still.matches) {
   const header = new IntersectionObserver(([entry]) => {

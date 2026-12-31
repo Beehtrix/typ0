@@ -10,6 +10,7 @@
   <a href="#install"><img alt="Linux and macOS" src="https://shieldcn.dev/badge/platform-Linux_%26_macOS.svg?size=xs&amp;variant=secondary"></a>
   <a href="https://blood-lang.org"><img alt="Written in Blood" src="https://shieldcn.dev/badge/written_in-Blood.svg?size=xs&amp;variant=secondary"></a>
   <a href="https://blood.so/project/galfrevn--typ0/?utm_source=github&amp;utm_medium=badge"><img alt="Listed on blood.so" src="https://blood.so/badges/galfrevn--typ0.svg"></a>
+  <a href="https://bloodpkg.org/pkg/galfrevn/typ0/"><img alt="BloodPkg" src="https://bloodpkg.org/badge/galfrevn/typ0.svg"></a>
 </p>
 
 <p align="center">
@@ -58,6 +59,8 @@ Use `/connect` to switch providers or run a local model with Ollama or LM Studio
 
 ## Features
 
+![The 0.3 MB executable fits on a floppy disk.](.github/assets/features.webp)
+
 - **Explore a codebase.** Search files, trace how a feature works or ask a subagent to investigate a question.
 - **Compare fixes.** Give `race` a failing test. Agents work in separate copies of your project so you can review the first patch that passes.
 - **Review with fresh eyes.** `/review` has agents look for bugs in your changes and others refute them. You see what holds up.
@@ -102,6 +105,8 @@ Use `typ0 commit` to generate a commit message and commit staged changes. Run `t
 [Explore more integrations](tools/README.md), including remote workspaces, containers and browser embedding.
 
 ## Benchmarks
+
+![First screen in 6.5 ms on macOS.](.github/assets/benchmarks.webp)
 
 We measured six terminal coding agents on macOS. Our v0.2.9 release was the smallest, reached the first screen fastest and used the least resident memory after two seconds.
 

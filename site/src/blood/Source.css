@@ -28,22 +28,22 @@
   text-indent:-2ch;
 }
 .rd-page .source-text { font:inherit; color:inherit }
-.rd-page .source-text mark {
+.rd-page :is(.source-text, .fits) mark {
   color:#090909;
   font-weight:700;
   position:relative;
   background:none;
-  display:inline-block;
   isolation:isolate;
-  text-indent:0;
 }
-.rd-page .source-text mark::before {
+.rd-page .source-text mark { display:inline-block; text-indent:0 }
+.rd-page :is(.source-text, .fits) mark::before {
   content:"";
   background:var(--bs-red);
   position:absolute;
   z-index:-1;
-  inset:.16em -.26ch;
+  inset:-1px 0;
   filter:url(#bs-stamp-ink-4);
   border-radius:2px;
   pointer-events:none;
 }
+.rd-page .source-text mark::before { inset:.16em -.26ch }

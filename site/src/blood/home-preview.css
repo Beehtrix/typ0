@@ -28,10 +28,9 @@
 .rd-page .bs-install-inline button.start-command { display:grid; position:relative; width:100%; max-width:100%; overflow:visible; white-space:normal; cursor:pointer }
 .rd-page .start-line { display:block; padding-left:2ch; text-indent:-2ch; line-height:var(--bs-lh); overflow-wrap:anywhere }
 .rd-page .start-line { padding-right:8ch }
-.rd-page .start-url { color:#ff4258 }
+.rd-page .start-url { color:var(--bs-red-text) }
 .rd-page .start-pages { max-width:calc(84ch + 3em) }
 .rd-page .start-command .bs-copy { position:absolute; right:1.4em; bottom:1.2em; min-width:0; line-height:var(--bs-lh); font-size:inherit; opacity:1; transition:color .15s }
 .rd-page .start-command:hover .bs-copy { color:white }
 .blood-sheet.rd-page button.start-command:active { transform:none }
 .rd-page .bs-install-bar { max-width:calc(84ch + 2em) }
-.rd-page .bs-corner { z-index:50 }

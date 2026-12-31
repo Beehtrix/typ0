@@ -38,6 +38,8 @@ html:has(.blood-sheet), body:has(.blood-sheet) {
   --bs-wordmark: "Anton", "Anton Fallback", Impact, "Arial Narrow Bold", sans-serif;
   --bs-ground: #0a0a0a;
   --bs-red: #dc1f3a;
+  --bs-red-text: color-mix(in srgb, var(--bs-red) 85%, #fff3e1);
+  --bs-red-shadow: color-mix(in srgb, var(--bs-red) 70%, #260000);
   --bs-cap: 48px;
   --bs-s1: 8px;
   position: relative;
@@ -133,7 +135,7 @@ html:has(.blood-sheet), body:has(.blood-sheet) {
 
 .bs-cell-right { display: flex; justify-content: flex-end; align-items: center; }
 .bs-lbl { font-size: 13px; color: #d0d0d0; white-space: nowrap; }
-.bs-gain { font-size: 12px; color: var(--bs-red); white-space: nowrap; }
+.bs-gain { font-size: 12px; color: var(--bs-red-text); white-space: nowrap; }
 .bs-val-blood { font-size: 12px; color: #e2e2e2; white-space: nowrap; }
 .bs-val-rival { font-size: 12px; color: #5c5c5c; white-space: nowrap; }
 
@@ -142,7 +144,7 @@ html:has(.blood-sheet), body:has(.blood-sheet) {
   height: 100%; flex: none;
   background:
     repeating-linear-gradient(135deg, rgba(10,10,10,0.22) 0px, rgba(10,10,10,0.22) 1px, transparent 1px, transparent 3px),
-    linear-gradient(90deg, #b8162e 0%, #dc1f3a 78%, #e8324c 100%);
+    linear-gradient(90deg, var(--bs-red-shadow), var(--bs-red) 80%);
 }
 .bs-fb-void {
   flex: 1; height: 100%;
@@ -167,7 +169,7 @@ html:has(.blood-sheet), body:has(.blood-sheet) {
 /* Code on the sheet is printed in the page's own inks: keywords in the drop's crimson, names
    crisp, calls a step whiter, types in a muted warm slate, literals in one warm paper tone,
    punctuation and comments stepped well back. */
-.blood-sheet .tk-k { color: var(--bs-red); }
+.blood-sheet .tk-k { color: var(--bs-red-text); }
 .blood-sheet .tk-t { color: #a8a195; }
 .blood-sheet .tk-f, .blood-sheet .tk-a { color: #fff; }
 .blood-sheet .tk-s, .blood-sheet .tk-n { color: #d1bc8c; }
@@ -222,7 +224,7 @@ html:has(.blood-sheet), body:has(.blood-sheet) {
 .bs-rail-link {
   margin-top: 4px;
   font-size: 12px;
-  color: var(--bs-red) !important;
+  color: var(--bs-red-text) !important;
   align-self: flex-start;
 }
 .bs-rail-link:hover { color: #fff !important; }
@@ -263,23 +265,12 @@ html:has(.blood-sheet), body:has(.blood-sheet) {
 .bs-full [role="tab"]:focus-visible:not([aria-selected="true"]) { color: #c4c4c4 !important; }
 
 .bs-lockup {
-  --bs-cap: min(48px, calc((100vw - 2 * var(--bs-gutter, 24px)) / var(--bs-lockup-caps, 4)));
   position: relative;
   display: flex; align-items: flex-start; height: var(--bs-cap); color: var(--bs-red);
   -webkit-user-select: none; user-select: none;
 }
-.bs-lockup-word { pointer-events: none; }
-.bs-lockup-drop { cursor: pointer; transform-origin: 50% 70%; transition: transform 0.18s cubic-bezier(0.3, 0.7, 0.2, 1); -webkit-tap-highlight-color: transparent; }
-.bs-lockup-drop:active { transform: translateY(1px) scale(0.97); transition-duration: 0.04s; }
 .bs-lockup svg { display: block; flex: none; width: auto; overflow: visible; }
-.bs-lockup-drop {
-  height: var(--bs-cap);
-  aspect-ratio: 316 / 450.54;
-  margin: 0 calc(var(--bs-cap) * 0.2) 0 0;
-}
-/* Printed from one plate: the drop's edge and the type's wobble a pixel under the same filter. */
-.bs-lockup-drop, .bs-lockup-word { filter: url(#bs-ink); }
-.bs-lockup-word { height: var(--bs-cap); font-family: var(--bs-wordmark); }
+.bs-lockup-word { height: var(--bs-cap); filter: url(#bs-ink); }
 
 .bs-stamp { --bs-stamp-ink: url(#bs-stamp-ink); }
 .bs-full .bs-stamp {
@@ -304,12 +295,11 @@ html:has(.blood-sheet), body:has(.blood-sheet) {
   gap: 2em var(--bs-col-gap);
   padding: var(--bs-band-pad) 0;
 }
-.bs-full .bs-band-first { padding-top: 0; }
 .bs-full .bs-rail { gap: 1em; padding-top: 0; }
 .bs-full .bs-rail h2 { position: relative; font-weight: 500; color: #fff; line-height: var(--bs-lh); text-wrap: balance; }
 .bs-full .bs-rail p { color: var(--bs-ink-2); line-height: var(--bs-lh); text-wrap: pretty; }
 .bs-full .bs-rail code { color: #e6e6e6; white-space: nowrap; }
-.bs-full .bs-rail-link { color: var(--bs-red) !important; transition: color 0.15s; }
+.bs-full .bs-rail-link { color: var(--bs-red-text) !important; transition: color 0.15s; }
 .bs-full .bs-rail-link:hover { color: #fff !important; }
 
 /* Charts: the same size as the prose; columns measured in characters */
@@ -323,7 +313,7 @@ html:has(.blood-sheet), body:has(.blood-sheet) {
   min-height: calc(2em * var(--bs-lh)); margin-top: 1.2em; padding-top: 0; color: var(--bs-ink-3);
 }
 .bs-foot-left { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
-.bs-full .bs-foot-detail { display: inline-flex; flex: none; align-items: baseline; white-space: pre; color: var(--bs-red) !important; transition: color 0.15s; }
+.bs-full .bs-foot-detail { display: inline-flex; flex: none; align-items: baseline; white-space: pre; color: var(--bs-red-text) !important; transition: color 0.15s; }
 .bs-full .bs-foot-detail:hover { color: #fff !important; }
 .bs-full .bs-wide-main .bs-rail h2 {
   position: relative;
@@ -336,21 +326,8 @@ html:has(.blood-sheet), body:has(.blood-sheet) {
 @media (max-width: 1024px) {
   .bs-full { --bs-band-pad: calc(clamp(64px, 12vw, 104px) * var(--bs-band-k)); }
   .bs-full .bs-band { grid-template-columns: minmax(0, 1fr); gap: 1.6em; }
-  .bs-full .bs-band-first { padding-top: 0; }
   .bs-full .bs-foot { flex-wrap: wrap; }
 }
-.bs-corner {
-  position: fixed; top: 20px; right: 24px; z-index: 40;
-  display: inline-flex; align-items: center; gap: 14px;
-}
-.blood-sheet .bs-corner-btn {
-  appearance: none; background: none; border: 0; padding: 4px; margin: -4px;
-  display: inline-flex; align-items: center; justify-content: center;
-  color: #5a5a5a; cursor: pointer; text-decoration: none;
-  transition: color 0.16s ease, opacity 0.16s ease;
-}
-.blood-sheet .bs-corner-btn:hover { color: #e6e6e6 !important; }
-.bs-corner-btn[data-muted] { color: #3a3a3a; }
 .blood-sheet :is(a, button, [role="tab"], [role="radio"], [role="button"], .bs-command) {
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
 }
@@ -358,11 +335,6 @@ html:has(.blood-sheet), body:has(.blood-sheet) {
 /* Without a pointer to hover, "copy" is always in sight. */
 @media (hover: none) {
   .bs-full .bs-copy { opacity: 0.82; }
-}
-/* A thumb gets a forty-pixel target around the same small ink. */
-@media (pointer: coarse) {
-  .bs-corner { gap: 22px; }
-  .blood-sheet .bs-corner-btn { padding: 12px; margin: -12px; }
 }
 @media (max-width: 1180px) {
   .bs-full {

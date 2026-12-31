@@ -8,6 +8,7 @@ function pitch(n: number, w: number, h: number) {
 }
 
 export function scale(canvas: HTMLCanvasElement) {
+  const red = getComputedStyle(canvas).getPropertyValue("--bs-red")
   const mine = Number(canvas.dataset.mine)
   const section = canvas.closest("section")!
   const stamp = section.querySelector<HTMLElement>(".speed-stamp")!
@@ -25,7 +26,7 @@ export function scale(canvas: HTMLCanvasElement) {
     const ours = (i: number) => { const col = i % cols, row = Math.floor(i / cols); return col < side && row * side + col < mine }
     for (let i = 0, total = Math.round(n); i < total; i++) {
       const col = i % cols, row = Math.floor(i / cols), own = ours(i)
-      c.fillStyle = own ? "#dc1f3a" : (col + row) % 2 ? "#45423d" : "#5b5750"
+      c.fillStyle = own ? red : (col + row) % 2 ? "#45423d" : "#5b5750"
       c.fillRect(col * p, row * p, size, size)
     }
   }

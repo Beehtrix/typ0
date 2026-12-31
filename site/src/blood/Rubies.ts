@@ -108,7 +108,7 @@ function jewel(link: HTMLElement, heart: boolean) {
   const fallback = link.querySelector("svg")!
   const canvas = document.createElement("canvas")
   canvas.setAttribute("aria-hidden", "true")
-  const width = canvas.width = canvas.height = Math.round(34 * Math.min(devicePixelRatio, 2))
+  const width = canvas.width = canvas.height = Math.round(fallback.clientWidth * Math.min(devicePixelRatio, 2))
   const gl = canvas.getContext("webgl2", { antialias: false, depth: false, powerPreference: "low-power" })
   if (!gl) return
   const program = gl.createProgram()

@@ -1,4 +1,5 @@
-type SfxKind = "tab" | "copy" | "drop" | "tick"
+type Sample = "tab" | "copy" | "tick"
+type SfxKind = Sample | "link" | "ruby" | "power" | "release"
 
 const BANK = 4
 
@@ -9,10 +10,9 @@ interface BloodSfxWasm {
   blood_sfx_render: (ptr: number, len: number, sr: number, kindBank: number, pitch: number, seed: number) => number
 }
 
-const MUTE_KEY = "sfx-muted"
-const KIND_ID: Record<SfxKind, number> = { tab: 0, copy: 1, drop: 2, tick: 3 }
-const KIND_SEC: Record<SfxKind, number> = { tab: 0.078, copy: 0.142, drop: 0.142, tick: 0.056 }
-const BASS_PEAK: Record<SfxKind, number> = { tab: 0.29, copy: 0.42, drop: 0.34, tick: 0.22 }
+const KIND_ID: Record<Sample, number> = { tab: 0, copy: 1, tick: 3 }
+const KIND_SEC: Record<Sample, number> = { tab: 0.078, copy: 0.142, tick: 0.056 }
+const BASS_PEAK: Record<Sample, number> = { tab: 0.125, copy: 0.15, tick: 0.08 }
 
 const SYNTH_PITCHES = [0.8909, 1.0, 1.1225, 1.1892, 1.3348, 1.4983, 1.0, 1.1892] as const
 const SEEDS = [0.4173, 0.2917, 0.6341, 0.7823, 0.3519, 0.5629, 0.8191, 0.2387] as const
@@ -21,24 +21,8 @@ let wasmPromise: Promise<BloodSfxWasm | null> | null = null
 let wasmReady: BloodSfxWasm | null = null
 let ctx: AudioContext | null = null
 const cache = new Map<string, AudioBuffer>()
-const lastByKind: Record<SfxKind, number> = { tab: 0, copy: 0, drop: 0, tick: 0 }
+const lastByKind: Partial<Record<SfxKind, number>> = {}
 let rr = 0
-
-let muted = false
-if (typeof window !== "undefined") {
-  try {
-    muted = window.localStorage.getItem(MUTE_KEY) === "1"
-  } catch {}
-}
-
-export function isSfxMuted(): boolean { return muted }
-
-export function toggleSfxMuted(): boolean {
-  muted = !muted
-  try { window.localStorage.setItem(MUTE_KEY, muted ? "1" : "0") } catch {}
-  if (!muted) playSfx("tab", 2)
-  return muted
-}
 
 function reducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
@@ -74,7 +58,7 @@ function ensureCtx(): AudioContext | null {
   return ctx
 }
 
-function bufferFor(w: BloodSfxWasm, ac: AudioContext, kind: SfxKind, variant: number): AudioBuffer {
+function bufferFor(w: BloodSfxWasm, ac: AudioContext, kind: Sample, variant: number): AudioBuffer {
   const key = `${kind}:${variant}`
   const hit = cache.get(key)
   if (hit) return hit
@@ -101,7 +85,7 @@ function bufferFor(w: BloodSfxWasm, ac: AudioContext, kind: SfxKind, variant: nu
   return buf
 }
 
-function fire(w: BloodSfxWasm, ac: AudioContext, kind: SfxKind, variant: number) {
+function fire(w: BloodSfxWasm, ac: AudioContext, kind: Sample, variant: number) {
   const start = () => {
     const buf = bufferFor(w, ac, kind, variant)
     const src = ac.createBufferSource()
@@ -116,34 +100,84 @@ function fire(w: BloodSfxWasm, ac: AudioContext, kind: SfxKind, variant: number)
   }
 }
 
-export function playSfx(kind: SfxKind, index?: number): void {
-  if (typeof window === "undefined" || muted || reducedMotion()) return
+// A short burst through a resonant filter gives the switch a physical click.
+let air: AudioBuffer | undefined
+export function friction(ac: AudioContext, output: AudioNode, hz: number, q: number) {
+  if (!air) {
+    air = ac.createBuffer(1, ac.sampleRate, ac.sampleRate)
+    const data = air.getChannelData(0)
+    for (let i=0; i<data.length; i++) data[i] = Math.random()*2-1
+  }
+  const source = ac.createBufferSource(), filter = ac.createBiquadFilter(), gain = ac.createGain()
+  source.buffer = air
+  source.loop = true
+  filter.type = "bandpass"
+  filter.frequency.value = hz
+  filter.Q.value = q
+  gain.gain.value = 0
+  source.connect(filter).connect(gain).connect(output)
+  return {source, frequency:filter.frequency, level:gain.gain}
+}
+
+function tap(ac: AudioContext, hz: number, q: number, peak: number, duration: number, delay = 0) {
+  const {source, level} = friction(ac, ac.destination, hz, q)
+  const at = ac.currentTime + delay
+  level.setValueAtTime(0, at)
+  level.linearRampToValueAtTime(peak, at+.002)
+  level.exponentialRampToValueAtTime(.0001, at+duration)
+  source.start(at, Math.random())
+  source.stop(at+duration)
+}
+
+export function soundContext() {
+  return reducedMotion() ? null : ensureCtx()
+}
+
+export function playSfx(kind: SfxKind): void {
+  if (typeof window === "undefined" || reducedMotion()) return
   const now = performance.now()
-  if (now - lastByKind[kind] < (kind === "tick" ? 60 : 16)) return
+  if (now - (lastByKind[kind] ?? 0) < (kind === "tick" ? 60 : 16)) return
   lastByKind[kind] = now
   const ac = ensureCtx()
   if (!ac) return
   // Safari and iOS only start audio inside the gesture that asked for it: resume now, before
   // the wasm module resolves, so the first click of a visit is never swallowed.
   if (ac.state !== "running") void ac.resume().catch(() => {})
-  const variant = index !== undefined ? Math.abs(index) & 7 : (++rr & 7)
+  switch (kind) {
+    case "power":
+      tap(ac, 286, 2.2, 1.8, .155)
+      tap(ac, 1800, 1.4, .45, .041)
+      tap(ac, 760, 3, .72, .083, .023)
+      return
+    case "release":
+      tap(ac, 1230, 2.4, .58, .052)
+      tap(ac, 425, 3.6, 1.04, .11, .014)
+      return
+    case "ruby":
+      tap(ac, 2710, 24, .64, .17)
+      tap(ac, 1690, 18, .53, .19, .024)
+      return
+    case "link":
+      tap(ac, 1120, 1.3, .34, .05)
+      return
+    case "copy":
+      tap(ac, 3100, .8, .15, .11, .044)
+      break
+  }
+  const variant = ++rr & 7
   if (wasmReady) {
     fire(wasmReady, ac, kind, variant)
     return
   }
-  void ensureWasm().then(w => { if (w && !muted) fire(w, ac, kind, variant) })
-}
-
-export function drop() {
-  if (ctx?.state === "running") playSfx("drop")
+  void ensureWasm().then(w => { if (w) fire(w, ac, kind, variant) })
 }
 
 export function clicks() {
   document.addEventListener("click", e => {
     if (!(e.target instanceof Element)) return
     const hit = e.target.closest("button,a")
-    if (hit && !hit.matches(".bs-command,button.bs-corner-btn,:disabled")) {
-      playSfx(hit.matches("[role=tab]") ? "tab" : "tick")
-    }
+    if (!hit || hit.closest(".bs-command,.power,:disabled")) return
+    if (hit.matches(".heart,.repo-link")) playSfx("ruby")
+    else playSfx(hit.matches("[role=tab]") ? "tab" : "link")
   })
 }

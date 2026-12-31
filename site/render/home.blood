@@ -5,32 +5,55 @@ priv fn community(repo: str) -> str {
         <aside class="community" aria-label="Community">
         <a class="heart" href="$repo#sponsor" aria-label="Sponsor the project" target="_blank" rel="noopener">
           <svg viewBox="0 0 32 32" aria-hidden="true">
-            <path fill="#ff2343" d="M16 25 7 16C1 9 11 3 16 10 21 3 31 9 25 16Z"/>
-            <path fill="#b5062b" d="M16 25 7 16 16 19 25 16Z"/>
+            <path fill="var(--bs-red)" d="M16 25 7 16C1 9 11 3 16 10 21 3 31 9 25 16Z"/>
+            <path fill="var(--bs-red-shadow)" d="M16 25 7 16 16 19 25 16Z"/>
             <path stroke="#ffe0cf" stroke-width="1.5" fill="none" stroke-linecap="round" d="M8 13q0-4 4-4"/>
           </svg>
         </a><span>we welcome <a href="$repo#contribute">contributors</a> and <a href="$repo#sponsor">sponsors</a>.</span></aside>
         """
 }
 
-priv fn features(name: str, size: str) -> str {
+priv fn feature(icon: str, title: str, copy: str) -> str {
+    """
+        <li style="--icon:$icon"><h3>$title</h3><p>$copy</p></li>
+        """
+}
+
+priv fn features(name: str, size: str, repo: str) -> str {
+    let explore = feature("0 0", "Explore a codebase",
+        "Trace calls across files. Use <code>@</code> to attach screenshots, PDFs and notebooks.")
+    let edit = feature("33.333% 0", "Edit and test",
+        "Catch <mark>type errors</mark> as you edit. Set <code>/check npm test</code> to run tests and fix failures.")
+    let race = feature("66.667% 0", "Run in parallel",
+        "Run one agent per task with <code>$name each</code> or race fixes against a test with <code>$name race</code>.")
+    let review = feature("100% 0", "Review and ship",
+        "Get a second opinion with <code>/review</code>. Check the diff, commit and open a <mark>pull request</mark>.")
+    let rewind = feature("0 50%", "Resume or rewind",
+        "Resume or fork a session. Roll back file edits with <code>/undo</code> and bring them back with <code>/redo</code>.")
+    let controls = feature("33.333% 50%", "Control access",
+        "Decide what needs approval. Block sensitive files with <code>/rules</code> and check access with <code>/sandbox</code>.")
+    let model = feature("66.667% 50%", "Choose a model",
+        "Use Ollama or LM Studio <mark>locally</mark>. Switch to a hosted model or your own server with <code>/connect</code>.")
+    let shell = feature("100% 50%", "Script the agent",
+        "Pipe a diff into <code>$name ask</code>. Get plain text, JSON or a response that matches your schema.")
+    let extend = feature("0 100%", "Make it yours",
+        "Add skills and hooks, connect tools via MCP and work in your editor via ACP. Pick from <mark>21 themes</mark>.")
+    let delegate = feature("33.333% 100%", "Delegate research",
+        "Let a subagent trace a bug while you code. Follow its progress with <code>/monitor</code>.")
+    let repeat = feature("66.667% 100%", "Repeat a task",
+        "Check builds with <code>/loop 5m</code>. Put a command in backticks to call the model only when its <mark>output changes</mark>.")
+    let budget = feature("100% 100%", "Track spending",
+        "Pause at five dollars with <code>/cost 5</code>. See what fills the context window with <code>/context</code> and trim it with <code>/compact</code>.")
     """
         <section id="fits" class="bs-band" aria-label="Features">
-        <div class="bs-rail"><h2>what fits in $size</h2></div>
-        <dl class="bs-body fits">
-          <div><dt>edits</dt><dd>diffs, syntax checks</dd></div>
-          <div><dt>undo</dt><dd><code>/undo</code> and <code>/redo</code>, in a git repository for commands too</dd></div>
-          <div><dt>sandbox</dt><dd>commands stay in your project, away from your keys</dd></div>
-          <div><dt>permissions</dt><dd><code>auto</code>, <code>ask</code>, <code>full</code></dd></div>
-          <div><dt>models</dt><dd>any on the Vercel AI Gateway, Ollama, your own server</dd></div>
-          <div><dt>many at once</dt><dd><code>$name each</code>, one agent per line. <code>$name race</code>, the first that passes wins</dd></div>
-          <div><dt>git</dt><dd><code>$name commit</code>, <code>$name pr</code></dd></div>
-          <div><dt>sees</dt><dd>pictures, PDFs, notebooks</dd></div>
-          <div><dt>extend</dt><dd>skills, MCP, editors over ACP</dd></div>
-          <div><dt>sessions</dt><dd>search, resume, fork, compact</dd></div>
-          <div><dt>scripts</dt><dd><code>$name ask</code>, text, JSON or your schema</dd></div>
-          <div><dt>looks</dt><dd>21 themes</dd></div>
-        </dl></section>
+          <div class="fits-heading">
+            <h2>All this in <span>$size</span>.</h2>
+            <a href="$repo/blob/HEAD/GUIDE.md">Read the guide ${arrow()}</a>
+          </div>
+          <ul class="fits" style="--icons:url(./features.webp)">
+            $explore$edit$race$review$rewind$controls$model$shell$extend$delegate$repeat$budget
+          </ul>
+        </section>
         """
 }
 
@@ -62,13 +85,12 @@ priv fn install(name: str, site: str) -> str {
         """
 }
 
-priv fn terminal(name: str, version: str) -> str {
+priv fn terminal(name: str) -> str {
     """
-        <section id="try" class="bs-band bs-band-first" aria-label="Try it">
+        <section id="try" class="bs-band" aria-label="Try it">
           <div class="bs-rail">
-            <h2>try it</h2>
-            <p>Run <button class="sample">!ls</button> or <button class="sample">!cat README.md</button> in the sample project without an API key.</p>
-            <p>This is the real CLI running in WebAssembly. AI prompts need a Vercel AI Gateway key. The native CLI also supports Ollama and LM Studio.</p>
+            <h2>Try it live</h2>
+            <p>Explore <code>paperboy</code> with <button class="sample">!ls</button>, then run <button class="sample">!cat README.md</button> to spot the typos. With a Vercel AI Gateway key, you can ask $name to fix them.</p>
           </div>
           <div class="bs-body">
             <div class="term" data-state="idle" data-wasm="./$name.wasm">
@@ -77,7 +99,7 @@ priv fn terminal(name: str, version: str) -> str {
               </div>
               <div class="term-screen">
                 <noscript>Enable JavaScript to run the agent, or use the install command above.</noscript>
-                <button class="launch"><span>Ø v$version · Run /help for commands</span><span class="prompt">┃ Start terminal ↵</span></button>
+                <button type="button" class="launch" disabled>Starting terminal…</button>
               </div>
             </div>
             <div class="trace">
@@ -93,7 +115,7 @@ priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, 
     let name = a.name.clone()
     let size = "${fixed(a.size.to_f64() / 1e6, 1)} MB"
     let start = measure(a, 1)
-    let title = "$name | Open-source terminal coding agent for macOS and Linux"
+    let title = "${name}: a coding agent written in Blood"
     """
         <!doctype html><html lang="en"><head>
         <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -101,14 +123,15 @@ priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, 
         <meta name="description" content="$name is an open-source coding agent for your terminal. Try it in your browser or install the $size Apple silicon binary.">
         <meta name="theme-color" content="#0a0a0a">
         <link rel="canonical" href="$site/"><meta property="og:url" content="$site/">
-        <meta property="og:type" content="website"><meta property="og:title" content="$name | Built to be #1.">
+        <meta property="og:type" content="website"><meta property="og:title" content="$title">
+        <meta name="twitter:title" content="$title">
         <meta property="og:description" content="An open-source terminal coding agent written in Blood. $size on disk. First screen in $start.">
         <link rel="icon" href="./favicon.svg">
         <link rel="preload" href="./fonts/anton-page.woff2" as="font" type="font/woff2" crossorigin>
         <link rel="preload" href="./fonts/openmono-page-400.woff2" as="font" type="font/woff2" crossorigin>
         <link rel="preload" href="./fonts/openmono-page-700.woff2" as="font" type="font/woff2" crossorigin>
         <!-- styles -->
-        <noscript><style>.launch,.term-size,button.bs-corner-btn{display:none}</style></noscript>
+        <noscript><style>.launch,.term-size{display:none}</style></noscript>
         <script type="module" src="./Home.js"></script>
         </head><body><div class="blood-root">${ink()}
         <div id="top" class="blood-sheet bs-full bs-home rd-page">
@@ -117,7 +140,7 @@ priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, 
             <header class="bs-hero">
               <nav class="masthead" aria-label="Main">
                 ${brand(name)}
-                <a href="#try">try it</a><a href="#bench">benchmarks</a><a href="#fits">features</a>
+                <a href="#fits">features</a><a href="#try">try it</a><a href="#bench">benchmarks</a>
                 ${corner(repo, stars)}
               </nav>
               <div class="hero-copy">
@@ -126,7 +149,10 @@ priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, 
                     <p class="hero-kicker"><a href="https://blood-lang.org">Written in Blood</a> · <a href="$repo/releases">v$version</a></p>
                     <h1 class="hero-title">Built <span>to be <em>#1</em>.</span></h1>
                   </div>
-                  <img class="orbit" src="./orbit.webp" width="560" height="304" alt="">
+                  <div class="orbit">
+                    <img src="./orbit.webp" width="560" height="304" alt="">
+                    <button class="power" type="button" aria-label="Hold to power on the computer" hidden></button>
+                  </div>
                 </div>
                 <div class="hero-actions">
                   <div>
@@ -142,11 +168,11 @@ priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, 
                 <a href="#bench"><b>${fixed(a.memory / 1e6, 1)} MB</b>RSS at 2s</a>
               </div>
             </header>
-            ${terminal(name, version)}
+            ${features(name, size, repo)}
+            ${terminal(name)}
             ${benchmarks(agents, table)}
             ${scale(agents)}
             ${source(repo)}
-            ${features(name, size)}
           </main>
           ${footer(name, version, repo)}
         </div></div></body></html>
