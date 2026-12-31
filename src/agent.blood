@@ -388,6 +388,7 @@ pub struct Agent {
     /// The call that waits for a job, and until when.
     wait_pos: i64 = -1
     wait_until: u64 = 0
+    priv wait_output: bool = false
     job_notes: Vec<str> = []
     pool: u64 = 0
     task_pos: i64 = -1
@@ -816,7 +817,10 @@ pub fn Agent.timeout_ms(a: Agent) -> i32 needs { app.sys.C } {
     for j in a.proc_jobs { next = std.num.min(next, if j.eof || j.timed_out { std.num.min(j.deadline_ms, now + POLL_SOON_MS) } else { j.deadline_ms }) }
     for f in a.fetch_jobs { next = std.num.min(next, if f.net.has_failed() { now } else { f.deadline_ms }) }
     for h in a.hook { next = std.num.min(next, if h.eof { now + POLL_SOON_MS } else { h.deadline_ms }) }
-    if a.wait_pos >= 0 { next = std.num.min(next, now + 500) }
+    if a.wait_pos >= 0 {
+        if !a.job_notes.is_empty() || !a.queued.is_empty() { return 0 }
+        next = std.num.min(next, std.num.min(a.wait_until, now + 500))
+    }
     if a.settling { next = std.num.min(next, now + 100) }
     if a.hold_queue && a.has_news() { next = std.num.min(next, now + POLL_SOON_MS) }
     if a.jobs.count() > 0 || a.prep.busy() { next = std.num.min(next, now + POLL_SOON_MS) }
@@ -2568,11 +2572,16 @@ priv fn agent_poll_tools(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
 /// Starts to wait when the call reads a job that runs and gives it time to end.
 priv fn agent_waits(mut a: Agent, pos: u64, call: app.types.ToolCall) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     if call.name != "job" || app.json.text_at(call.args, "action") != .Some("read") { return false }
-    let id = app.json.num_at(call.args, "id") ?? 0
-    // Who asks again and again gets the next answer a little later.
-    let ms = app.json.num_at(call.args, "wait_ms") ?? (if a.jobs.is_quiet(id) { QUIET_MS } else { 0 })
-    // One that has just ended has something to say too.
-    if a.job_notes.is_empty() && (ms == 0 || !(a.jobs.runs(id) || app.detached.runs(id))) { return false }
+    let id = app.json.num_at(call.args, "id") ?? return false
+    let wait = app.json.num_at(call.args, "wait_ms")
+    let ms = wait ?? (if a.jobs.is_quiet(id) { QUIET_MS } else { 0 })
+    if ms == 0 && a.job_notes.is_empty() { return false }
+    if !a.jobs.runs(id) && !app.detached.runs(id) {
+        // A completion notice is the last chance to read this job.
+        let tag = "job $id ("
+        if !a.job_notes.any({ note => note.starts_with(tag) }) { return false }
+    }
+    a.wait_output = wait.is_none()
     a.wait_pos = pos.to_i64()
     a.wait_until = app.sys.C.now_ms() + std.num.min(ms, 3_600_000)
     true
@@ -2581,17 +2590,26 @@ priv fn agent_waits(mut a: Agent, pos: u64, call: app.types.ToolCall) -> bool ne
 /// The wait is over when a job has something to say, the user does, or the time is up.
 priv fn agent_poll_wait(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
     if a.wait_pos < 0 { return }
-    let _ = a.poll_jobs()
     let pos = a.wait_pos.to_u64()
-    let args = a.calls[pos].args.clone()
+    let args: view str = a.calls[pos].args
     let id = app.json.num_at(args, "id") ?? 0
     let runs = a.jobs.runs(id) || app.detached.runs(id)
-    if runs && a.job_notes.is_empty() && a.queued.is_empty() && app.sys.C.now_ms() < a.wait_until { return }
+    if runs && a.job_notes.is_empty() && a.queued.is_empty() && app.sys.C.now_ms() < a.wait_until &&
+        (!a.wait_output || a.jobs.is_quiet(id)) { return }
     a.wait_pos = -1
     let r = app.types.ToolResult { ok: true, output: "", act: .Run, label: "Waited for a job" }
     if app.detached.call("read", id, a.cwd) is .Some(d) { r = d } else if runs { r.output = a.jobs.call(args).output } else if a.job_notes.is_empty() { r.output = "The user stopped this job." }
-    a.jobs.news = false
-    for note in std.mem.take(mut a.job_notes) { r.output.push("${if r.output.is_empty() { "" } else { "\n" }}$note") }
+    if !a.job_notes.is_empty() {
+        // Another read in this step may still need its own notice.
+        let tag = "job $id ("
+        let notes = std.mem.take(mut a.job_notes)
+        for note in move notes {
+            if !note.starts_with(tag) { a.job_notes.push(move note); continue }
+            if !r.output.is_empty() { r.output.push("\n") }
+            r.output.push(note)
+        }
+        if a.job_notes.is_empty() { a.jobs.news = false }
+    }
     agent_record_result(mut a, pos, mut r, mut out)
 }
 
