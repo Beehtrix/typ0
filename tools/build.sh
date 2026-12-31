@@ -15,7 +15,6 @@ blood_flags=(--emit ir)
 if [ -n "${ANDROID_SYSROOT:-}" ]; then
     platform=Linux
     arch=aarch64
-    export BLOOD_CPU=generic
     blood_flags+=(--target aarch64-linux-android28)
     name="$name-android-arm64"
 elif [ -n "${MUSL_ROOT:-}" ]; then
@@ -25,9 +24,12 @@ elif [ -n "${MUSL_ROOT:-}" ]; then
         x86_64) arch=x86_64 ;;
         *) echo "Unsupported musl architecture" >&2; exit 1 ;;
     esac
-    if [ "$arch" = aarch64 ]; then export BLOOD_CPU=generic; fi
     blood_flags+=(--target "$arch-unknown-linux-musl")
     name="$name-musl-$arch"
+fi
+if [ "$platform" = Linux ] && [ "$arch" = aarch64 ]; then
+    # Match the assembler's baseline even when the build host supports LSE atomics.
+    export BLOOD_CPU=generic
 fi
 out="build/$name-raw"
 mkdir -p build
