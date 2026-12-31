@@ -4,7 +4,7 @@
 
 Across both models, typ0 passed 103 of 126 attempts (81.7%). OpenCode and Pikachu each passed 102. Restricting the comparison to cases with a verdict for every agent leaves typ0 and Pikachu tied at 101/118.
 
-We counted each model equally. The one-attempt margin is small and the ranking depends on how we handle missing verdicts. Of 27 attempts without a verdict, 25 had verifier timeouts on the same task, `pytorch-model-recovery`. One attempt had a setup timeout and one had a network error. The tables below show each model separately.
+We counted each model equally. The one-attempt margin is small and the ranking depends on how we handle missing verdicts. Of 27 attempts without a verdict, 25 had verifier timeouts on the same task, `pytorch-model-recovery`. One attempt had a setup timeout and one had a network error. The [verifier audit](#verification) also checks whether the tests ran before the verifier assigned a reward.
 
 | Model | typ0 passes | Most successes | typ0 median | Fastest median | typ0 USD / success | Lowest USD / success |
 | --- | ---: | --- | ---: | --- | ---: | --- |
@@ -218,6 +218,14 @@ Local time on December 31, 2026 (UTC−03:00). Each group used the same model an
 - deepseek/deepseek-v4.1-flash-1214 had 301 verdicts cross-checked against verifier reward files across 315 attempts. Recorded exceptions included 1 AgentSetupTimeoutError, 4 AgentTimeoutError, 1 NetworkConnectionError, 12 VerifierTimeoutError.
 - meta/muse-glimmer-1.5 had 302 verdicts cross-checked against verifier reward files across 315 attempts. Recorded exceptions included 10 AgentTimeoutError, 13 VerifierTimeoutError.
 
+The [per-attempt audit](verifier-audit.csv) matches all 603 rewards to the verifier files. Of these, 602 had structured test reports with at least one test. The 503 successes had no failed tests. Another 99 attempts had at least one failed test. The remaining reward was zero on OpenCode's third DeepSeek attempt at `pytorch-model-recovery`. Its verifier log showed a network timeout downloading a dependency before pytest ran. We kept that zero. Requiring a test report for each agent gives the same 118 matched attempts and the same scores as requiring a reward for each.
+
+On that task, 24 attempts overlapped with up to seven other verifiers for the same task. All 24 hit the 900-second verifier limit. The other six were OpenCode attempts. At most two verifiers for this task ran at once during those attempts. Four passed, one hit the time limit and one received the zero above. The five available install logs each listed 2,854.6 MiB of downloads, including PyTorch and CUDA packages. The timed-out attempts had no verifier stdout. The data cannot separate machine load, network conditions and harness scheduling.
+
+The CSV counts overlapping verifier intervals for each task across both models, including the current attempt in `peak_same_task`. The start is inclusive and the end exclusive. Download sizes sum reported package sizes from the available logs for this task only. A blank test count indicates no structured report.
+
+On Muse, typ0 and Pikachu both had test reports on 60 matched attempts. They agreed on the outcome 54 times. Pikachu alone passed four of the other six and typ0 alone passed two. On DeepSeek they agreed on 51 of 60, with six wins for typ0 and three for Pikachu. Agreement includes shared failures.
+
 All 16 recorded native web calls returned a policy or permission error. We found no successful native web call in the available traces.
 
 ## Separate development runs
@@ -282,6 +290,21 @@ The file paths build used `a1e84b9` and added the description `File to change, r
 Only the final review instruction from the combined experiment was adopted in [commit 773a8bd](https://github.com/galfrevn/typ0/commit/773a8bd75ac09058b84ed25f4256d2202b6bad2c). It asks the model to check for gaps before running more tools. We also tested this instruction separately on programming exercises outside Terminal-Bench. The five-agent results cannot tell us how that change alone affects accuracy.
 
 ## Native macOS startup
+
+The latest [six-agent comparison](../../../site/README.md#benchmarks) uses [commit 2ab1065](https://github.com/galfrevn/typ0/commit/2ab1065b30dcda5937993685da85d865189ea747), which skips unnecessary history scans and indexes tool calls. The other five executable hashes match the [release comparison](../../../site/bench/compare.json). Linux task scores still refer to `dab5ae3`.
+
+We warmed each executable once and measured 11 more launches per agent in shuffled order on an Apple M3 Pro. Docker had no running containers. Each launch used a fresh profile and empty working directory. Setup and sign-in screens count. We sent no prompts. Sizes count the native executable alone. We report median time to first screen and median main-process RSS two seconds after that screen. [Raw measurements and binary hashes](native-prune.json).
+
+| Agent | Build | Bytes | First screen | RSS |
+| --- | --- | ---: | ---: | ---: |
+| typ0 | 2ab1065 | 335,080 | 6.571 ms | 2.20 MB |
+| fx | v0.0.21 | 7,907,168 | 12.655 ms | 26.28 MB |
+| Pi | v1.12.0 | 103,905,122 | 231.382 ms | 117.83 MB |
+| OpenCode | v2.4.5 | 235,846,720 | 1,381.901 ms | 240.73 MB |
+| Codex | v0.174.0 | 279,061,520 | 81.702 ms | 79.89 MB |
+| Claude Code | v2.1.358 | 339,743,312 | 85.634 ms | 114.10 MB |
+
+### Previous run on 804a959
 
 We repeated the [six-agent comparison](../../../site/README.md#benchmarks) on an Apple M3 Pro after [commit 804a959](https://github.com/galfrevn/typ0/commit/804a959f26937d8872b4469f8e255618a68ac4ea) changed how the agent collects shell output. The other five executables match the [release measurements](../../../site/bench/compare.json) by SHA-256. No Docker containers were running. The Linux task scores above still refer to `dab5ae3`.
 

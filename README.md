@@ -124,7 +124,7 @@ Time and memory are medians of 11 shuffled launches per agent on an Apple M3 Pro
 
 We recorded 630 attempts by five agents on [21 Terminal-Bench 2.1 tasks](tools/terminal-bench/results/nightly.md), with three passes per model. Build `dab5ae3` ran against Pi 1.12.0, OpenCode 2.7.0, fx 0.0.21 and Pikachu 1.1.2. The same task and pass had to be recorded for all five agents to count in the table.
 
-Across both models, typ0 passed 103 of 126 attempts (81.7%). OpenCode and Pikachu each passed 102. Restricting the comparison to cases with a verdict for every agent leaves typ0 and Pikachu tied at 101/118.
+Across both models, typ0 passed 103 of 126 attempts (81.7%). OpenCode and Pikachu each passed 102. On the 118 attempts with [test reports for all five agents](tools/terminal-bench/results/nightly.md#verification), typ0 and Pikachu tied at 101/118.
 
 | Model | typ0 passes | Most successes | typ0 median | Fastest median | typ0 USD / success | Lowest USD / success |
 | --- | ---: | --- | ---: | --- | ---: | --- |
