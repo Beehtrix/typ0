@@ -283,6 +283,21 @@ Only the final review instruction from the combined experiment was adopted in [c
 
 ## Native macOS startup
 
+We repeated the [six-agent comparison](../../../site/README.md#benchmarks) on an Apple M3 Pro after [commit 804a959](https://github.com/galfrevn/typ0/commit/804a959f26937d8872b4469f8e255618a68ac4ea) changed how the agent collects shell output. The other five executables match the [release measurements](../../../site/bench/compare.json) by SHA-256. No Docker containers were running. The Linux task scores above still refer to `dab5ae3`.
+
+Each executable ran once to warm the cache and 11 more times in shuffled order. We used an empty home and working directory each time. Setup and sign-in screens count. We sent no prompts. Size counts the native executable alone. Times are medians to first screen. Memory is median main-process RSS sampled two seconds later. [Raw measurements and binary hashes](native-shell.json).
+
+| Agent | Build | Bytes | First screen | RSS |
+| --- | --- | ---: | ---: | ---: |
+| typ0 | 804a959 | 335,656 | 6.091 ms | 2.20 MB |
+| fx | v0.0.21 | 7,907,168 | 12.586 ms | 26.36 MB |
+| Pi | v1.12.0 | 103,905,122 | 229.192 ms | 117.36 MB |
+| OpenCode | v2.4.5 | 235,846,720 | 1,378.390 ms | 239.12 MB |
+| Codex | v0.174.0 | 279,061,520 | 89.652 ms | 79.90 MB |
+| Claude Code | v2.1.358 | 339,743,312 | 87.091 ms | 114.44 MB |
+
+### Previous run on 773a8bd
+
 This separate comparison used [commit 773a8bd](https://github.com/galfrevn/typ0/commit/773a8bd75ac09058b84ed25f4256d2202b6bad2c) on an Apple M3 Pro with no Docker containers running. It includes the changes to job reads, mixed edits, request serialization and the final review. The five-agent scores above belong to `dab5ae3`. The two experiments used different operating systems, agent lineups and OpenCode versions.
 
 We ran the [macOS benchmark](../../../site/README.md#benchmarks) with the same five other executables as in the [release measurements](../../../site/bench/compare.json). Each agent got one warm-up followed by 11 launches in shuffled order with an empty home and working directory each time. Setup and sign-in screens count. We sent no prompts. Size counts the native executable alone. Times are medians to first screen. Memory is median main-process RSS sampled two seconds later. [Raw measurements and binary hashes](native-nightly.json).
