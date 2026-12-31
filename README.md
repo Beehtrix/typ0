@@ -120,16 +120,18 @@ Time and memory are medians of 11 shuffled launches per agent on an Apple M3 Pro
 
 </details>
 
-[Explore the charts](https://typ0.sh/#bench) · [Reproduce the comparison](site/README.md#benchmarks) · [Raw data](site/bench/compare.json) · [Later build without Docker workloads](tools/terminal-bench/results/models.md#native-macos-startup-after-the-comparison)
+[Explore the charts](https://typ0.sh/#bench) · [Reproduce the comparison](site/README.md#benchmarks) · [Raw data](site/bench/compare.json) · [Later build without Docker workloads](tools/terminal-bench/results/nightly.md#native-macos-startup)
 
-We also ran five agents on [three Terminal-Bench 2.1 tasks](tools/terminal-bench/results/models.md) with three attempts per task. Build `cf73129` tied OpenCode and Pikachu for the most passes with each model. Only one task separated the scores. [Excluding one DeepSeek round with an fx web request](tools/terminal-bench/results/models.md#native-web-tool-audit) leaves 6/8 for this build and 7/8 for OpenCode and Pikachu.
+We recorded 630 attempts by five agents on [21 Terminal-Bench 2.1 tasks](tools/terminal-bench/results/nightly.md), with three passes per model. Build `dab5ae3` ran against Pi 1.12.0, OpenCode 2.7.0, fx 0.0.21 and Pikachu 1.1.2. The same task and pass had to be recorded for all five agents to count in the table.
 
-| Model | Passed | Median execution | Fastest median | Lowest estimated cost per success |
-| --- | ---: | ---: | --- | --- |
-| DeepSeek V4.1 Flash 1214 | 7/9 | 16.4 s | Pikachu, 11.8 s | OpenCode, $0.01012 |
-| Muse Glimmer 1.5 | 7/9 | 27.5 s | fx, 18.2 s | Pi, $0.07171 |
+Across both models, typ0 passed 103 of 126 attempts (81.7%). OpenCode and Pikachu each passed 102. Restricting the comparison to cases with a verdict for every agent leaves typ0 and Pikachu tied at 101/118.
 
-OpenRouter chose providers automatically. Medians include failed attempts and exclude setup and verification. In a [separate run with shorter tool descriptions](tools/terminal-bench/results/models.md#separate-follow-up-on-tool-descriptions), `f320860` passed 6/9 with DeepSeek (12.3 s median) and 6/9 with Muse (23.0 s). We restored the original descriptions. [Earlier results including 21 GLM tasks](tools/terminal-bench/results/)
+| Model | typ0 passes | Most successes | typ0 median | Fastest median | typ0 USD / success | Lowest USD / success |
+| --- | ---: | --- | ---: | --- | ---: | --- |
+| DeepSeek V4.1 Flash 1214 | 54/63 | typ0 (54/63) | 54.2 s | Pi (53.8 s) | $0.00660 | Pi ($0.00511) |
+| Muse Glimmer 1.5 | 49/63 | Pikachu (51/63) | 79.2 s | OpenCode (76.4 s) | $0.06123 | fx ($0.05770) |
+
+OpenRouter routed requests automatically. Medians use pairs timed for all five, including failures. Setup and verification are excluded. Estimated cost per success includes failed attempts on the 61 DeepSeek and 61 Muse pairs with usage recorded for all five agents. Missing verdicts count as failures. [Verifier and web tool sensitivity checks](tools/terminal-bench/results/nightly.md) · [Earlier three-task pilot](tools/terminal-bench/results/models.md) · [Earlier results](tools/terminal-bench/results/)
 
 ## Build from source
 

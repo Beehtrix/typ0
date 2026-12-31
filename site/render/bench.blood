@@ -166,10 +166,13 @@ priv fn report(agents: Vec<Agent>, cpu: str, runs: u64, site: str, repo: str, ta
           <p>We timed each CLI from process launch to its first recognizable screen. Setup and sign-in screens count. We sent no prompts. Model speed and coding quality were outside the scope of this test.</p>
           <h2>How were the results collected?</h2>
           <p>Each executable ran once to warm the cache, then $runs times in shuffled order on macOS while Docker workloads ran in the background. Each launch used an empty home and working directory. The table shows median startup time and median main-process RSS. Disk size counts only the native executable. Helpers, child processes and additional assets are excluded.</p>
-          <h2>How fast did the agents run?</h2>
-          <p>We ran five agents on three Terminal-Bench 2.1 tasks, three times each. With both DeepSeek V4.1 Flash 1214 and Muse Glimmer 1.5, $name (cf73129) tied OpenCode and Pikachu at 7 of 9 passes. Excluding the DeepSeek attempt where fx called a web tool, and the same attempt for each other agent, leaves $name at 6/8 and OpenCode and Pikachu at 7/8.</p>
-          <p>With DeepSeek, $name took a median of 16.4 s and Pikachu led at 11.8 s. With Muse, $name took 27.5 s and fx led at 18.2 s. Medians include failures and exclude setup and verification. OpenRouter chose providers automatically.</p>
-          <p>In a separate run with shorter tool descriptions, $name (f320860) passed 6 of 9 with DeepSeek and 6 of 9 with Muse. We restored the original descriptions. <a href="$repo/blob/main/tools/terminal-bench/results/models.md">Compare scores, times and costs ↗</a> · <a href="$repo/tree/main/tools/terminal-bench/results">Earlier results ↗</a></p>
+          <p>With no Docker containers running, a <a href="$repo/blob/main/tools/terminal-bench/results/nightly.md#native-macos-startup">later build of $name (773a8bd)</a> measured 334,904 bytes, 5.920 ms to first screen and 2.20 MB of idle memory.</p>
+          <h2>How did the agents perform on coding tasks?</h2>
+          <p>We recorded 630 attempts on 21 Terminal-Bench 2.1 tasks with five agents and three passes per model. Each comparison uses the same tasks and passes for all five. A missing verdict counts as a failure.</p>
+          <p>Across both models, $name passed 103 of 126 attempts (81.7%). OpenCode and Pikachu each passed 102. Restricting the comparison to cases with a verdict for every agent leaves $name and Pikachu tied at 101/118.</p>
+          <p>On DeepSeek V4.1 Flash 1214, $name (dab5ae3) passed 54/63 attempts, the highest score among the five agents. The median time for $name was 54.2 s, compared with 53.8 s for Pi, the fastest.</p>
+          <p>On Muse Glimmer 1.5, $name (dab5ae3) passed 49/63 attempts. Pikachu led with 51/63. The median time for $name was 79.2 s, compared with 76.4 s for OpenCode, the fastest.</p>
+          <p>Medians use pairs timed for all five, including failures. Setup and verification are excluded. OpenRouter selected providers automatically. <a href="$repo/blob/main/tools/terminal-bench/results/nightly.md">Compare costs, verdicts and timings ↗</a> · <a href="$repo/blob/main/tools/terminal-bench/results/models.md">Three-task pilot ↗</a></p>
           <nav aria-label="Benchmark resources">
             <a href="../#bench">Interactive charts</a>
             <a href="../compare.json">Raw samples</a>

@@ -1,6 +1,6 @@
 # Coding agent measurements
 
-See the [DeepSeek V4.1 Flash 1214 and Muse Glimmer 1.5 comparison](models.md) for the two newer builds. The tables below cover the release and a separate GLM follow-up.
+See the [21-task comparison with DeepSeek and Muse](nightly.md) and the [earlier three-task pilot](models.md). The tables below cover the release and a separate GLM follow-up.
 
 Recorded on an Apple M3 Pro running macOS 26.3.1. Updated 2026-12-30T22:04-03:00.
 

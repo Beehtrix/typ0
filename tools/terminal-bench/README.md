@@ -2,7 +2,7 @@
 
 Compare five coding agents in Linux x86-64 containers using [Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1) and [Harbor](https://docs.harborframework.com). This is a subset of the suite.
 
-The [DeepSeek and Muse comparison](results/models.md) covers 90 attempts across five agents and 18 follow-up attempts with a later build. The [earlier results](results/) cover 360 attempts and a separate 63-attempt comparison. Each CSV lists task checksums and recorded token counts. Raw sessions stay private.
+The [21-task DeepSeek and Muse comparison](results/nightly.md) covers 630 attempts and 168 separate development runs. The [three-task pilot](results/models.md) covers 90 attempts across five agents and 18 follow-up attempts with a later build. The [earlier results](results/) cover 360 attempts and a separate 63-attempt comparison. Each CSV lists task checksums and recorded token counts. Raw sessions stay private.
 
 ## Reproduce
 
@@ -17,7 +17,7 @@ python3 tools/terminal-bench/report.py build/jobs --exclude-web-calls
 python3 tools/terminal-bench/report.py build/jobs --csv > build/trials.csv
 ```
 
-Use an empty output folder. Each pass starts all five harnesses and waits for all of them to finish. `JOBS` sets concurrency per harness. The example runs up to 15 containers at once. The runner checks the increase in total key usage every 20 seconds and stops the comparison at `BUDGET_USD`. Leave headroom for pending requests. Runs sharing a key see overlapping usage. Never add their billed amounts together.
+Use an empty output folder. Each pass starts all requested harnesses and waits for all of them to finish. `JOBS` sets concurrency per harness. The example runs up to 15 containers at once. The runner checks the increase in total key usage every 20 seconds and stops the comparison at `BUDGET_USD`. Leave headroom for pending requests. Runs sharing a key see overlapping usage. Never add their billed amounts together.
 
 ## Conditions
 
@@ -26,6 +26,8 @@ Use an empty output folder. Each pass starts all five harnesses and waits for al
 - The runner requests restrictions on native web tools. Shell commands retain network access. The original fx adapter ran with full access, which bypassed its permission checks. The current adapter uses automatic mode with explicit denials for web search and fetch. See the [observed exceptions](results/models.md#native-web-tool-audit).
 - The tasks set the time limits. Installation has its own timeout. No agent has a separate per-task dollar cap.
 - [The 21 tasks](tasks.txt) have expert estimates of at most 30 minutes, execution limits of at most 20 minutes and a 2 GB memory limit. The selection excludes two challenges involving a script filter bypass and extracting a flag from a vulnerable program. Apple silicon emulates x86-64, so compare runs on the same machine.
+
+For the 21-task comparison, build the project at [dab5ae3](https://github.com/galfrevn/typ0/commit/dab5ae3d92a897f0cff30eca0a1e85507a8d0d0e) and use the two model commands below with `tools/terminal-bench/tasks.txt` in place of `build/short.txt`. We ran each pass in a fresh folder with the pass count set to `1`, allowing different passes to overlap. In the third pass, OpenCode started separately before the other four agents. Use the same task list and version pins for both groups. The CSV trial numbers follow the pass number, independent of completion order.
 
 The short comparison uses the three tasks with five-minute expert estimates. Run it under the same conditions for every harness. Keep one output directory per model.
 
