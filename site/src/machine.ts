@@ -153,8 +153,7 @@ function waveStream(x: number, y: number) {
   }
 }
 
-function createScreen(image: HTMLImageElement) {
-  const canvas = document.createElement("canvas")
+function createScreen(image: HTMLImageElement, canvas = document.createElement("canvas")) {
   canvas.setAttribute("aria-hidden", "true")
   const gl = canvas.getContext("webgl2", { premultipliedAlpha:false, antialias:false, depth:false })
   if (!gl) return
@@ -163,195 +162,242 @@ function createScreen(image: HTMLImageElement) {
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
-  const upload = () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
-  if (image.naturalWidth) upload()
-  else {
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-    image.addEventListener("load", upload, { once:true })
-  }
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
   return { canvas, gl, uniform }
 }
 
-let screen: ReturnType<typeof createScreen>
-let closePrevious: (() => void) | undefined
+type Display = NonNullable<ReturnType<typeof createScreen>>
 
-// Hover and the portal share one WebGL context.
-let rest: (() => void) | undefined
-
-function mount(orbit: HTMLElement) {
-  if (!screen || screen.gl.isContextLost()) screen = createScreen(orbit.querySelector("img")!)
-  if (!screen) return
-  const {gl, canvas, uniform} = screen
+function mount(orbit: HTMLElement, display: Display) {
+  const {gl, canvas, uniform} = display
   const ratio = Math.min(2, devicePixelRatio)
-  canvas.width = Math.round(orbit.clientWidth*ratio)
-  canvas.height = Math.round(orbit.clientHeight*ratio)
-  gl.viewport(0,0,canvas.width,canvas.height)
-  gl.uniform2f(uniform("resolution"),canvas.width,canvas.height)
-  gl.uniform3f(uniform("camera"),canvas.width/2,canvas.height/2,canvas.width/280)
-  gl.uniform2f(uniform("tilt"),0,0)
+  const w = Math.round(orbit.clientWidth*ratio), h = Math.round(orbit.clientHeight*ratio)
+  if (canvas.width !== w) canvas.width = w
+  if (canvas.height !== h) canvas.height = h
+  gl.viewport(0,0,w,h)
+  gl.uniform2f(uniform("resolution"),w,h)
+  gl.uniform3f(uniform("camera"),w/2,h/2,w/280)
+  gl.uniform1f(uniform("posterAlpha"),1)
   for (const name of ["time","press","boot","intake","pulse","face","storm","dive","blackout"]) gl.uniform1f(uniform(name),0)
   canvas.style.removeProperty("opacity")
-  orbit.append(canvas)
-  return screen
+  canvas.className = ""
+  if (canvas.parentElement !== orbit) orbit.append(canvas)
 }
 
-export function follow(orbit: HTMLElement, first: PointerEvent) {
+export async function machine(power: HTMLButtonElement) {
+  const orbit = power.parentElement!
+  const image = orbit.querySelector("img")!
+  await image.decode()
+  let display = createScreen(image)
+  if (!display) return
+  const canvas = display.canvas
   let pitch = {x:0, v:0}, yaw = pitch
-  let x = 0, y = 0, frame = 0, last = 0
-  const reset = () => {
-    if (!rest) return
-    cancelAnimationFrame(frame)
-    screen?.canvas.remove()
-    pitch = yaw = {x:0, v:0}
-    x = y = frame = 0
-    rest = undefined
-  }
+  let x = 0, y = 0, frame = 0, last = 0, clock = 0
+  let tracking = false, visible = false
+  let active: (() => void) | undefined
+
   function draw(now: number) {
-    const {gl, uniform} = screen!
-    const dt = Math.min(.05, (now-last)/1000)
+    const {gl, uniform} = display!
+    const dt = Math.min(.08, (now-last)/1000)
+    if (!still.matches) {
+      frame = requestAnimationFrame(draw)
+      if (last && dt < (tracking ? .014 : .032)) return
+      clock += dt
+    }
     last = now
-    pitch = advance(pitch.x, pitch.v, y, dt, .38)
-    yaw = advance(yaw.x, yaw.v, x, dt, .38)
-    const settled = Math.abs(pitch.x-y)+Math.abs(yaw.x-x)<.0003
-    if (gl.isContextLost() || (settled && !x && !y)) return reset()
-    gl.uniform2f(uniform("tilt"), yaw.x, pitch.x)
+    const drift = !tracking && !still.matches
+    const pan = drift ? .042*Math.sin(clock*1.04) : x
+    const nod = drift ? .024*Math.sin(clock*1.42) : y
+    yaw = advance(yaw.x,yaw.v,pan,dt,.45)
+    pitch = advance(pitch.x,pitch.v,nod,dt,.45)
+    gl.uniform1f(uniform("drift"),still.matches ? 0 : now*.001)
+    gl.uniform2f(uniform("tilt"),yaw.x,pitch.x)
     gl.drawArrays(gl.TRIANGLES,0,3)
-    frame = settled ? 0 : requestAnimationFrame(draw)
   }
-  function move(e: PointerEvent) {
-    if (e.pointerType !== "mouse" || closePrevious || still.matches || !orbit.matches(":hover")) return
+  function refresh() {
+    cancelAnimationFrame(frame)
+    if (!display || display.gl.isContextLost() || active || document.hidden || !visible) return
+    mount(orbit,display)
+    last = 0
+    draw(performance.now())
+  }
+  function leave() {
+    tracking = false
+    x = y = 0
+  }
+  function cancel() { active?.() }
+  function push() {
+    if (active || !display || display.gl.isContextLost()) return
+    if (!canvas.isConnected) mount(orbit,display)
+    cancelAnimationFrame(frame)
+    power.toggleAttribute("data-down", true)
+    playSfx("power")
+    active = sequence(orbit,display,yaw.x,pitch.x,() => {
+      active = undefined
+      power.removeAttribute("data-down")
+      refresh()
+    })
+  }
+  function release() {
+    power.removeAttribute("data-down")
+    if (!orbit.classList.contains("portal")) cancel()
+  }
+  orbit.onpointermove = e => {
+    if (e.pointerType !== "mouse" || active || still.matches) return
+    tracking = true
     const r = orbit.getBoundingClientRect()
     const u = (e.clientX-r.left)/r.width, v = (e.clientY-r.top)/r.height
-    // Ease back to the printed switch as the pointer approaches it.
     const amount = clamp((Math.hypot(u-.547,(v-.748)*.54)-.05)*7)
     x = (u-.5)*.18*amount
     y = (.5-v)*.13*amount
-    if (!rest) {
-      if (!amount || !mount(orbit)) return
-      rest = reset
-    }
-    if (!frame) frame = requestAnimationFrame(draw)
   }
-  orbit.onpointermove = move
-  orbit.onpointerleave = () => {
-    x = y = 0
-    if (rest && !frame) frame = requestAnimationFrame(draw)
+  orbit.onpointerleave = leave
+  power.onpointerdown = e => {
+    if (!e.isPrimary || e.button || active) return
+    power.setPointerCapture(e.pointerId)
+    push()
   }
-  still.addEventListener("change", reset)
-  window.addEventListener("resize", reset)
-  window.addEventListener("blur", reset)
-  move(first)
+  power.onpointerup = power.onpointercancel = power.onlostpointercapture = release
+  power.onkeydown = e => {
+    if (e.key !== " " && e.key !== "Enter") return
+    e.preventDefault()
+    if (!e.repeat) push()
+  }
+  power.onkeyup = e => { if (e.key === " " || e.key === "Enter") release() }
+  power.onblur = release
+  power.oncontextmenu = e => e.preventDefault()
+  window.addEventListener("keydown", e => { if (e.key === "Escape") cancel() })
+  for (const event of ["blur", "resize", "scroll", "pagehide"]) window.addEventListener(event, cancel)
+  document.addEventListener("visibilitychange", cancel)
+  still.addEventListener("change", () => {
+    leave()
+    pitch = yaw = {x:0,v:0}
+    cancel()
+    refresh()
+  })
+  document.addEventListener("visibilitychange", refresh)
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting
+    if (!visible) leave()
+    refresh()
+  }).observe(orbit)
+  new ResizeObserver(refresh).observe(orbit)
+  canvas.addEventListener("webglcontextlost", e => {
+    e.preventDefault()
+    power.hidden = true
+    cancel()
+    cancelAnimationFrame(frame)
+    canvas.remove()
+  })
+  canvas.addEventListener("webglcontextrestored", () => {
+    display = createScreen(image,canvas)
+    power.hidden = !display
+    refresh()
+  })
+  power.hidden = false
 }
 
-export async function machine(power: HTMLButtonElement, started: number, signal: AbortSignal) {
-  if (signal.aborted) return
-  rest?.()
-  closePrevious?.()
-  const orbit = power.parentElement!
-  const display = mount(orbit)
-  if (!display) { power.hidden = true; return }
+function sequence(orbit: HTMLElement, display: Display, yaw: number, pitch: number, done: () => void) {
+  const started = performance.now()
   const {canvas, gl, uniform} = display
   const quiet = still.matches
   const hold = 6
-  const audio = machineSound(Math.max(0,hold-(performance.now()-started)/1000))
+  const audio = machineSound(hold)
   const r = orbit.getBoundingClientRect()
   const smooth = (t: number) => { const u = clamp(t); return u*u*(3-2*u) }
   let objects: ReturnType<typeof debris> | undefined
   let frame = 0, timer = 0, running = false, flying = false
   const idle = getComputedStyle(orbit).transform
-  const image = orbit.querySelector("img")!
-  await new Promise<void>(resolve => {
-    function restore() {
-      objects?.reset()
-      objects = undefined
-      orbit.classList.remove("portal")
-      orbit.style.removeProperty("transform")
-      orbit.style.removeProperty("opacity")
-      image.style.removeProperty("opacity")
+  function restore() {
+    objects?.reset()
+    objects = undefined
+    orbit.classList.remove("portal")
+    orbit.style.removeProperty("transform")
+    orbit.style.removeProperty("opacity")
+  }
+  function finish() {
+    clearTimeout(timer)
+    cancelAnimationFrame(frame)
+    audio.stop()
+    if (!running && !document.hidden) playSfx("release")
+    restore()
+    if (flying) canvas.remove()
+    done()
+  }
+  function fly(t: number) {
+    if (!flying) {
+      flying = true
+      gl.uniform1f(uniform("posterAlpha"),0)
+      orbit.style.opacity = "0"
+      canvas.className = "flight"
+      document.body.append(canvas)
+      const ratio = Math.min(devicePixelRatio,Math.sqrt(1150000/(innerWidth*innerHeight)))
+      canvas.width = Math.round(innerWidth*ratio)
+      canvas.height = Math.round(innerHeight*ratio)
+      gl.viewport(0,0,canvas.width,canvas.height)
+      gl.uniform2f(uniform("resolution"),canvas.width,canvas.height)
     }
-    function finish() {
-      clearTimeout(timer)
-      closePrevious = undefined
-      signal.removeEventListener("abort", finish)
-      cancelAnimationFrame(frame)
-      audio.stop()
-      if (!running && !document.hidden) playSfx("release")
-      restore()
-      canvas.remove()
-      canvas.className = ""
-      canvas.width = canvas.height = 1
-      resolve()
+    const face = smooth((t-9.25)/1.68)
+    const zoom = clamp((t-11)/1.65)
+    const ratio = canvas.width/innerWidth
+    const size = Math.min(innerWidth,innerHeight)
+    const width = r.width*(1-face)+face*size*1.14
+    const x = (r.left+r.width*.5)*(1-face)+face*innerWidth*.5
+    const y = (r.top+r.height*.5)*(1-face)+face*innerHeight*.5
+    gl.uniform3f(uniform("camera"),x*ratio,canvas.height-y*ratio,width*ratio/280*Math.exp(zoom*zoom*2.46))
+    gl.uniform2f(uniform("tilt"),.41*face,.105*face)
+    gl.uniform1f(uniform("face"),face)
+    gl.uniform1f(uniform("dive"),smooth((t-12.02)/.82))
+    gl.uniform1f(uniform("blackout"),smooth((t-13.83)/.45))
+    if (t>=14.3) {
+      if (objects) restore()
+      canvas.style.opacity = String(1-smooth((t-14.3)/.8))
     }
-    function fly(t: number) {
-      if (!flying) {
-        flying = true
-        orbit.style.opacity = "0"
-        canvas.className = "flight"
-        document.body.append(canvas)
-        const ratio = Math.min(devicePixelRatio,Math.sqrt(1150000/(innerWidth*innerHeight)))
-        canvas.width = Math.round(innerWidth*ratio)
-        canvas.height = Math.round(innerHeight*ratio)
-        gl.viewport(0,0,canvas.width,canvas.height)
-        gl.uniform2f(uniform("resolution"),canvas.width,canvas.height)
+  }
+  function ingest(t: number, pulse: number) {
+    objects?.move(t)
+    const pressure = smooth((t-1.7)/6.5)*(1-smooth((t-8.55)/.7))
+    const shock = pressure*(.4+.6*pulse)
+    const bolts = smooth((t-3.7)/3.8)*(1-smooth((t-10.7)/.85))
+    gl.uniform1f(uniform("storm"),bolts)
+    if (t>=9.25) return fly(t)
+    const shake = Math.min(8,r.width*.021)*shock
+    const x = shake*(Math.sin(t*72)+.45*Math.cos(t*113))
+    const y = shake*(Math.sin(t*87)+.23*Math.sin(t*129))
+    const roll = 2.5*shock*Math.sin(t*47)
+    orbit.style.setProperty("transform",(idle==="none" ? "" : idle)+" translate("+x+"px,"+y+"px) rotate("+roll+"deg)","important")
+    gl.uniform1f(uniform("posterAlpha"),1-smooth((t-8.4)/.85))
+    gl.uniform2f(uniform("tilt"),.045*shock*Math.sin(t*35),.03*shock*Math.cos(t*41))
+  }
+  function tick(now: number) {
+    const elapsed = Math.max(0,(now-started)/1000)
+    const t = elapsed-hold
+    if (gl.isContextLost() || t>=15.1) return finish()
+    const pulse = quiet || elapsed<beat ? 0 : Math.exp(-7*((elapsed/beat)%1))
+    if (t>=0 && !running) {
+      running = true
+      orbit.classList.add("portal")
+      if (!quiet) {
+        objects = debris(r.left+r.width*.427,r.top+r.height*.428)
+        audio.start()
       }
-      const face = smooth((t-9.25)/1.68)
-      const zoom = clamp((t-11)/1.65)
-      const ratio = canvas.width/innerWidth
-      const size = Math.min(innerWidth,innerHeight)
-      const width = r.width*(1-face)+face*size*1.14
-      const x = (r.left+r.width*.5)*(1-face)+face*innerWidth*.5
-      const y = (r.top+r.height*.5)*(1-face)+face*innerHeight*.5
-      gl.uniform3f(uniform("camera"),x*ratio,canvas.height-y*ratio,width*ratio/280*Math.exp(zoom*zoom*2.46))
-      gl.uniform2f(uniform("tilt"),.41*face,.105*face)
-      gl.uniform1f(uniform("face"),face)
-      gl.uniform1f(uniform("dive"),smooth((t-12.02)/.82))
-      gl.uniform1f(uniform("blackout"),smooth((t-13.83)/.45))
-      if (t>=14.3) {
-        if (objects) restore()
-        canvas.style.opacity = String(1-smooth((t-14.3)/.8))
-      }
     }
-    function ingest(t: number, pulse: number) {
-      objects?.move(t)
-      const pressure = smooth((t-1.7)/6.5)*(1-smooth((t-8.55)/.7))
-      const shock = pressure*(.4+.6*pulse)
-      const bolts = smooth((t-3.7)/3.8)*(1-smooth((t-10.7)/.85))
-      gl.uniform1f(uniform("storm"),bolts)
-      if (t>=9.25) return fly(t)
-      const shake = Math.min(8,r.width*.021)*shock
-      const x = shake*(Math.sin(t*72)+.45*Math.cos(t*113))
-      const y = shake*(Math.sin(t*87)+.23*Math.sin(t*129))
-      const roll = 2.5*shock*Math.sin(t*47)
-      orbit.style.setProperty("transform",(idle==="none" ? "" : idle)+" translate("+x+"px,"+y+"px) rotate("+roll+"deg)","important")
-      image.style.opacity = String(1-smooth((t-8.4)/.85))
-      gl.uniform2f(uniform("tilt"),.045*shock*Math.sin(t*35),.03*shock*Math.cos(t*41))
+    if (running && !quiet) ingest(t,pulse)
+    else {
+      const ease = 1-smooth(elapsed/.32)
+      gl.uniform2f(uniform("tilt"),yaw*ease,pitch*ease)
     }
-    function tick(now: number) {
-      const elapsed = Math.max(0,(now-started)/1000)
-      const t = elapsed-hold
-      if (gl.isContextLost() || t>=15.1) return finish()
-      const pulse = quiet || t<0 ? 0 : Math.exp(-7*((t/beat)%1))
-      if (t>=0 && !running) {
-        running = true
-        orbit.classList.add("portal")
-        if (!quiet) {
-          objects = debris(r.left+r.width*.427,r.top+r.height*.428)
-          audio.start()
-        }
-      }
-      if (running && !quiet) ingest(t,pulse)
-      gl.uniform1f(uniform("intake"),quiet ? Number(running) : clamp(t/.74))
-      gl.uniform1f(uniform("pulse"),pulse)
-      gl.uniform1f(uniform("time"),quiet ? 1 : elapsed)
-      gl.uniform1f(uniform("boot"),quiet ? 0 : clamp((elapsed-.48)/(hold-.48)))
-      gl.uniform1f(uniform("press"),quiet ? 1 : clamp(elapsed/.09))
-      gl.drawArrays(gl.TRIANGLES,0,3)
-      if (!quiet) frame = requestAnimationFrame(tick)
-      else if (running) timer = window.setTimeout(finish,2500)
-      else timer = window.setTimeout(() => tick(performance.now()),-t*1000)
-    }
-    closePrevious = finish
-    signal.addEventListener("abort", finish)
-    tick(performance.now())
-  })
+    gl.uniform1f(uniform("intake"),quiet ? Number(running) : clamp(t/.74))
+    gl.uniform1f(uniform("pulse"),pulse)
+    gl.uniform1f(uniform("drift"),quiet ? 0 : now*.001)
+    gl.uniform1f(uniform("time"),quiet ? 1 : elapsed)
+    gl.uniform1f(uniform("boot"),quiet ? 0 : clamp((elapsed-.48)/(hold-.48)))
+    gl.uniform1f(uniform("press"),quiet ? 1 : clamp(elapsed/.09))
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    if (!quiet) frame = requestAnimationFrame(tick)
+    else if (running) timer = window.setTimeout(finish,2500)
+    else timer = window.setTimeout(() => tick(performance.now()),-t*1000)
+  }
+  tick(started)
+  return finish
 }

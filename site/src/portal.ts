@@ -24,7 +24,7 @@ vec3 well(vec2 q) {
 
 uniform vec2 resolution;
 uniform vec3 camera;
-uniform float dive, blackout;
+uniform float dive, blackout, posterAlpha, drift;
 
 // Fractal displacement along the length of a discharge.
 float arcNoise(float x,float seed) {
@@ -75,11 +75,78 @@ vec3 passage(vec2 xy) {
   return vec3(.045,.004,.006)+vec3(1.68,.11,.057)*heat+vec3(.73,.98,.7)*sq(sq(heat));
 }
 
+vec4 over(vec4 front,vec4 back){
+  float behind=back.a*(1.-front.a);
+  return vec4((front.rgb*front.a+back.rgb*behind)/max(.001,front.a+behind),front.a+behind);
+}
+
+float stars(vec2 p,float size){
+  vec2 cell=floor(p/size);
+  float seed=hash(cell);
+  vec2 q=abs(mod(p,size)-size*(.15+.7*vec2(seed,hash(cell.yx+24.))));
+  float twinkle=.5+.5*sin(drift*(1.2+seed)+seed*73.);
+  if(size<35.)return (1.-smoothstep(.22,.83,length(q)))*(.28+.72*twinkle)*step(.38,seed);
+  float ray=1.45+1.65*twinkle;
+  float cross=max(min(q.x,q.y)*3.7,max(q.x,q.y));
+  return (1.-smoothstep(ray-.52,ray+.52,cross))*(.38+.62*twinkle)*smoothstep(.14,.32,seed);
+}
+
+vec4 droplet(vec2 art){
+  vec2 center=vec2(237.,91.)+vec2(3.8*sin(drift*.95),5.8*sin(drift*1.51+.4))+tilt*52.;
+  vec2 q=turn(.095*sin(drift*1.29)+tilt.x)*(art-center);
+  if(abs(q.x)>16.4 || abs(q.y)>26.)return vec4(0.);
+  float width=q.y<0. ? 16.4 : (26.-q.y)*.54;
+  if(abs(q.x)>width)return vec4(0.);
+  vec4 drop=texture(poster,(q+vec2(237.,91.))/vec2(280.,152.));
+  if(q.y<0.)drop.a*=1.-smoothstep(16.,16.45,length(q+vec2(0.,9.)));
+  float glint=bell((q.x+8.+.15*q.y+2.*sin(drift*1.51))/3.5)*bell((q.y+4.)/11.);
+  drop.rgb+=vec3(.23,.21,.17)*glint;
+  return drop;
+}
+
+vec4 constellation(vec2 art,vec4 pc){
+  vec2 sky=art-tilt*24.-vec2(2.*sin(drift*.5),3.*cos(drift*.61));
+  float specks=stars(sky,17.)+stars(sky*1.22+vec2(7.,drift*.73),21.);
+  float shine=stars(art-tilt*65.-vec2(4.*cos(drift*.68),4.*sin(drift*.77)),54.);
+  vec4 dust=vec4(1.,.92,.77,sat(.7*specks+shine));
+
+  vec2 pos=turn(-.34-.036*sin(drift*.85)-tilt.x*.32)*(art-vec2(140.,75.));
+  vec2 axes=vec2(137.,24.+2.9*sin(drift*.72)+tilt.y*22.);
+  vec2 uv=pos/axes;
+  float line=abs(dot(uv,uv)-1.)/max(.001,2.*length(uv/axes));
+  float coverage=1.-smoothstep(.2,max(.87,1./camera.z),line);
+  for (int i=0;i<3;i++) {
+    float k=float(i), a=drift*.42+2.0944*k+.15;
+    float bead=length(pos-axes*vec2(cos(a),sin(a)));
+    coverage=max(coverage,1.-smoothstep(1.8-k*.42,2.45-k*.42,bead));
+  }
+  vec4 ring=vec4(1.,.95,.79,coverage*posterAlpha);
+  vec2 border=min(art,vec2(280.,152.)-art);
+  dust.a*=posterAlpha*smoothstep(1.,9.,min(border.x,border.y));
+  vec4 drop=droplet(art);
+  drop.a*=posterAlpha;
+  vec4 scene=pos.y<0. ? over(ring,over(pc,dust)) : over(pc,over(ring,dust));
+  return over(drop,scene);
+}
+
+// Ordered print screen shared by the cabinet, glass, stars and droplet.
+vec3 dither(vec3 color){
+  const int bayer[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);
+  ivec2 dotPos=ivec2(gl_FragCoord.xy/max(1.,floor(resolution.x/465.)))&3;
+  float threshold=(float(bayer[dotPos.x+4*dotPos.y])+.5)/16.;
+  vec3 ink=floor(clamp(color,0.,1.)*6.+threshold)/6.;
+  return mix(color,ink,.9*posterAlpha);
+}
+
 void main(){
   vec2 xy=(gl_FragCoord.xy-.5*resolution)/min(resolution.x,resolution.y);
   vec2 art=(gl_FragCoord.xy-camera.xy)/camera.z+mix(vec2(140.,76.),vec2(138.,90.75),face);
   if(dive<1.){
     pixel=renderComputer(art);
+    if(posterAlpha>0.){
+      pixel=constellation(art,pixel);
+      pixel.rgb=dither(pixel.rgb);
+    }
     if(storm>0. && pixel.a<.8){
       vec4 spark=lightning(art);
       if(spark.a>pixel.a)pixel=spark;

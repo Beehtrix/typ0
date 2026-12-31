@@ -182,52 +182,12 @@ terminal()
 
 const power = document.querySelector<HTMLButtonElement>(".power")!
 if ("WebGL2RenderingContext" in window) {
-  power.hidden = false
-  const orbit = power.parentElement!
-  orbit.onpointermove = e => {
-    if (e.pointerType !== "mouse" || still.matches || active) return
-    orbit.onpointermove = null
-    void import("./machine").then(({ follow }) => follow(orbit, e)).catch(error => console.error(error))
-  }
-  let active: AbortController | undefined
-  const push = () => {
-    if (active) return
-    const press = active = new AbortController()
-    const started = performance.now()
-    power.toggleAttribute("data-down", true)
-    playSfx("power")
-    void import("./machine").then(({ machine }) => machine(power, started, press.signal))
-      .catch(error => console.error(error))
-      .finally(() => { if (active === press) cancel() })
-  }
-  const cancel = () => {
-    if (!active) return
-    active.abort()
-    active = undefined
-    power.removeAttribute("data-down")
-  }
-  const release = () => {
-    power.removeAttribute("data-down")
-    if (!orbit.classList.contains("portal")) cancel()
-  }
-  power.onpointerdown = e => {
-    if (!e.isPrimary || e.button || active) return
-    power.setPointerCapture(e.pointerId)
-    push()
-  }
-  power.onpointerup = power.onpointercancel = power.onlostpointercapture = release
-  power.onkeydown = e => {
-    if (e.key !== " " && e.key !== "Enter") return
-    e.preventDefault()
-    if (!e.repeat) push()
-  }
-  power.onkeyup = e => { if (e.key === " " || e.key === "Enter") release() }
-  power.onblur = release
-  power.oncontextmenu = e => e.preventDefault()
-  window.addEventListener("keydown", e => { if (e.key === "Escape") cancel() })
-  for (const event of ["blur", "resize", "scroll", "pagehide"]) window.addEventListener(event, cancel)
-  document.addEventListener("visibilitychange", cancel)
-  still.addEventListener("change", cancel)
+  const visible = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return
+    visible.disconnect()
+    void import("./machine").then(({ machine }) => machine(power)).catch(error => console.error(error))
+  })
+  visible.observe(power.parentElement!)
 }
 
 if (!still.matches) {

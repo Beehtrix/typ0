@@ -115,6 +115,7 @@ vec3 shade(vec3 p,vec3 ray,float m){
     c.r+=prompt(q+vec2(boot*.12,0.))*boot;
     c.gb+=vec2(.64,.78)*prompt(q-vec2(boot*.09,0.))*boot*(1.-boot);
     c+=vec3(1.,.34,.21)*step(.92,tear)*boot*(.2+grain);
+    c+=vec3(.14,.025,.012)*pulse*(.25+boot);
     if(intake>0.){
       vec3 tunnel=well(p.xy)+vec3(.21,.095,.065)*(softbox+edge);
       c=mix(c,tunnel,intake);
@@ -131,7 +132,7 @@ vec3 shade(vec3 p,vec3 ray,float m){
   if(m==3. || m==5. || m==2.){
     c=vec3(.48,.012,.05)+vec3(.58,.128,.075)*a+vec3(.29,.034,.063)*b;
     c+=vec3(1.,.66,.56)*(spec*1.55+rim*.46+shine(r,vec3(.51,.8,.4),60.));
-    if(m==2.)c+=vec3(.39,.16,.062)*(.4+boot)+.21*bell((p.y+.54)*36.);
+    if(m==2.)c+=vec3(.39,.16,.062)*(.4+boot+.45*pulse)+.21*bell((p.y+.54)*36.);
     if(m==5.)c*=.80;
   }
   if(m==4.)c=vec3(.22,.007,.029)*(.5+a+b);
@@ -164,6 +165,19 @@ vec2 printedPoint(vec3 p) {
   return vec2(138.,82.)+turn(.063)*uv*54.;
 }
 
+// The moving ring replaces the arc printed across the original case.
+vec4 enamel(vec2 p) {
+  const vec2 size=vec2(280.,152.);
+  vec2 ellipse=turn(-.34)*(p-vec2(140.,75.));
+  float d=(length(ellipse/vec2(137.,24.))-1.)*24.;
+  if(ellipse.y<0. && abs(d)<1.35){
+    // Follow the seam and the glass edge horizontally, the vents vertically.
+    if(p.x>91. && p.x<153.)p.x+=sign(d)*7.;
+    else p.y-=sign(d)*2.;
+  }
+  return texture(poster,p/size);
+}
+
 vec4 renderComputer(vec2 art){
   vec2 uv=(art-vec2(138.,82.))/54.;
   if(abs(uv.x)>1.5 || abs(uv.y)>1.34)return vec4(0.);
@@ -191,7 +205,7 @@ vec4 renderComputer(vec2 art){
     // Keep the feet planted in the contact shadow on the poster.
     float shift=smoothstep(14.,33.,art.y)*(1.-smoothstep(126.,140.,art.y));
     vec2 source=mix(art,printedPoint(surface),mix(shift,1.,face));
-    vec4 paint=texture(poster,source/vec2(280.,152.));
+    vec4 paint=enamel(source);
     float live=smoothstep(.12,.95,face);
     if(m==1.)live=max(live,max(intake,smoothstep(0.,.18,boot)));
     if(m==2.)live=max(live,press);
@@ -204,10 +218,6 @@ vec4 renderComputer(vec2 art){
       vec3 lit=printInk(shade(point,dir,m),point,m);
       col=mix(col,lit,live);
     }
-    // Keep the foreground arc of the printed orbit over the moving switch.
-    vec2 orbit=turn(-.34)*(art-vec2(140.,75.));
-    float arc=(length(orbit/vec2(137.,24.))-1.)*24.;
-    if(orbit.y<0.)col=mix(col,vec3(1.,.93,.78),live*(1.-face)*(1.-smoothstep(.32,.76,abs(arc))));
     return vec4(col,alpha);
   }
   return vec4(0.);

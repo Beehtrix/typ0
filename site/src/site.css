@@ -56,10 +56,11 @@
 }
 .orbit { position:relative; container-type:inline-size; width:40%; flex:none; margin-right:-1.25%; pointer-events:none }
 .orbit img { display:block; width:100%; height:auto }
+.orbit:has(canvas) img { visibility:hidden }
 .orbit canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
 @media (prefers-reduced-motion:no-preference) {
   .orbit { animation:float-pc 5.6s ease-in-out infinite }
-  .orbit:is(.portal,:has(:focus-visible, [data-down], canvas)) { animation-play-state:paused }
+  .orbit:is(.portal,:has(:focus-visible, [data-down])) { animation-play-state:paused }
   @keyframes float-pc { 50% { transform:translateY(-1.8%) } }
 }
 @media (any-hover:hover) and (prefers-reduced-motion:no-preference) {
