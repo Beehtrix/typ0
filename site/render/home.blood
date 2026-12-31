@@ -115,7 +115,7 @@ priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, 
     let name = a.name.clone()
     let size = "${fixed(a.size.to_f64() / 1e6, 1)} MB"
     let start = measure(a, 1)
-    let title = "${name}: a coding agent written in Blood"
+    let title = "${name}: a tiny coding agent for your terminal"
     """
         <!doctype html><html lang="en"><head>
         <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -130,6 +130,8 @@ priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, 
         <link rel="preload" href="./fonts/anton-page.woff2" as="font" type="font/woff2" crossorigin>
         <link rel="preload" href="./fonts/openmono-page-400.woff2" as="font" type="font/woff2" crossorigin>
         <link rel="preload" href="./fonts/openmono-page-700.woff2" as="font" type="font/woff2" crossorigin>
+        <link rel="preload" href="./orbit-idle.webp" as="image">
+        <link rel="preload" href="./sky.webp" as="image">
         <!-- styles -->
         <noscript><style>.launch,.term-size{display:none}</style></noscript>
         <script type="module" src="./Home.js"></script>
@@ -150,7 +152,7 @@ priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, 
                     <h1 class="hero-title">Built <span>to be <em>#1</em>.</span></h1>
                   </div>
                   <div class="orbit">
-                    <img src="./orbit.webp" width="560" height="304" alt="">
+                    <img src="./orbit-idle.webp" fetchpriority="high" width="560" height="304" alt="">
                     <button class="power" type="button" aria-label="Hold to power on the computer" hidden></button>
                   </div>
                 </div>
@@ -162,7 +164,7 @@ priv fn home(a: Agent, agents: Vec<Agent>, version: str, stars: u64, site: str, 
                   ${install(name, site)}
                 </div>
               </div>
-              <div class="wave"><canvas aria-hidden="true"></canvas>
+              <div class="wave"><!-- crest --><canvas aria-hidden="true"></canvas>
                 <a href="#bench"><b>$size</b>on disk</a>
                 <a href="#bench"><b>$start</b>first screen</a>
                 <a href="#bench"><b>${fixed(a.memory / 1e6, 1)} MB</b>RSS at 2s</a>

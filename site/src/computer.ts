@@ -4,7 +4,7 @@ precision highp float;
 out vec4 pixel;
 uniform vec2 tilt, resolution;
 uniform sampler2D poster;
-uniform float time, boot, press, intake, pulse, face, storm;
+uniform float time, boot, press, intake, pulse, face;
 vec3 well(vec2 q);
 
 float box(vec2 p,vec2 b,float r) {
@@ -178,23 +178,20 @@ vec4 enamel(vec2 p) {
   return texture(poster,p/size);
 }
 
-float ordered(){
-  const int bayer[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);
-  float scale=max(1.,floor(resolution.x/400.));
-  ivec2 dotPos=ivec2(gl_FragCoord.xy/scale)&3;
-  return (float(bayer[dotPos.x+4*dotPos.y])+.5)/16.;
+// Keep the pixel grid on the curved display as the camera moves.
+vec3 screenPixels(vec2 source){
+  // Match the prompt pixels in the poster.
+  const vec2 origin=vec2(96.,71.9);
+  const float pitch=2.72;
+  vec2 cell=floor((source-origin)/pitch);
+  vec2 center=origin+(cell+.5)*pitch;
+  vec3 color=enamel(center).rgb;
+  color+=vec3(1.,.67,.48)*tilt.x*bell((center.x-149.)/14.);
+  return color;
 }
 
-// Print the phosphor in three inks, including the dark areas of the glass.
-vec3 phosphor(vec3 c){
-  float threshold=ordered();
-  float light=dot(c,vec3(.39,.46,.15));
-  vec3 ink=mix(vec3(.028,.004,.026),vec3(.54,.06,.12),step(threshold,light*2.85+.045));
-  ink=mix(ink,vec3(1.,.95,.8),step(threshold,(light-.35)*1.48));
-  return mix(c,ink,.82-.54*smoothstep(.65,.94,light));
-}
-
-vec4 renderComputer(vec2 art){
+vec4 renderComputer(vec2 art,out float screen){
+  screen=0.;
   vec2 uv=(art-vec2(138.,82.))/54.;
   if(abs(uv.x)>1.5 || abs(uv.y)>1.34)return vec4(0.);
   uv=turn(-.063*(1.-face))*uv;
@@ -221,7 +218,7 @@ vec4 renderComputer(vec2 art){
     // Keep the feet planted in the contact shadow on the poster.
     float shift=smoothstep(14.,33.,art.y)*(1.-smoothstep(126.,140.,art.y));
     vec2 source=mix(art,printedPoint(surface),mix(shift,1.,face));
-    vec4 paint=enamel(source);
+    vec4 paint=m==1. ? vec4(screenPixels(source),1.) : enamel(source);
     float live=smoothstep(.12,.95,face);
     if(m==1.)live=max(live,max(intake,smoothstep(0.,.18,boot)));
     if(m==2.)live=max(live,press);
@@ -229,12 +226,11 @@ vec4 renderComputer(vec2 art){
     alpha*=max(coverage,smoothstep(.0,.18,face));
     live=max(live,(1.-coverage)*smoothstep(.0,.18,face));
     vec3 col=paint.rgb;
-    if(m==1.)col+=vec3(1.,.67,.48)*tilt.x*bell((point.x-.49+point.y*.18)*4.);
+    if(m==1.)screen=1.-live;
     if(live>0.){
       vec3 lit=printInk(shade(point,dir,m),point,m);
       col=mix(col,lit,live);
     }
-    if(m==1.)col=mix(phosphor(col),col,face);
     return vec4(col,alpha);
   }
   return vec4(0.);

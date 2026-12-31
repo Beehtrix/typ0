@@ -25,37 +25,6 @@ vec3 well(vec2 q) {
 uniform vec3 camera;
 uniform float dive, blackout, posterAlpha, drift;
 
-// Fractal displacement along the length of a discharge.
-float arcNoise(float x,float seed) {
-  float f=fract(x);
-  return mix(hash(vec2(floor(x),seed)),hash(vec2(floor(x)+1.,seed)),f)-.5;
-}
-float bolt(vec2 p,float seed) {
-  float t=p.x;
-  if(t<0. || t>1.)return 0.;
-  float path=.33*arcNoise(t*5.,seed)+.16*arcNoise(t*13.,seed+2.)+
-             .055*arcNoise(t*32.,seed+9.)+.026*arcNoise(t*84.,seed);
-  float offset=p.y-path*sin(t*3.14159);
-  float fork=offset-(t-.38)*.46+.065*arcNoise(t*23.,seed+4.);
-  return (bell(offset*130.)+.29*bell(offset*28.)+.12*bell(offset*8.)+
-    .64*bell(fork*192.)*bell((t-.57)*6.))*sin(t*3.14159);
-}
-vec4 lightning(vec2 art) {
-  vec2 q=(art-vec2(138.,82.))/65.;
-  float energy=0.;
-  for(int i=0;i<4;i++){
-    float k=float(i);
-    float seed=floor(time*8.+k*.25)+k*27.;
-    float direction=mod(k,2.)<1.?1.:-1.;
-    vec2 p=vec2(direction*q.x,q.y);
-    float slope=(k<2.?1.:-1.)*(.32+.4*hash(vec2(seed,3.)));
-    float t=(p.x-.93)/1.19;
-    energy+=bolt(vec2(t,p.y-slope*(.38+t)),seed);
-  }
-  float glow=storm*(.58+.68*pulse)*energy;
-  return vec4(1.,.17+.63*glow,.11+.51*glow,sat(glow*1.6));
-}
-
 vec3 passage(vec2 xy) {
   float radius=max(.0001,length(xy));
   float a=atan(xy.y,xy.x), z=-log(radius);
@@ -94,7 +63,11 @@ vec4 droplet(vec2 art){
   vec2 center=vec2(237.,91.)+vec2(3.8*sin(drift*.95),5.8*sin(drift*1.51+.4))+tilt*52.;
   mat2 roll=turn(.11*sin(drift*1.29)+tilt.x);
   vec2 q=(roll*(art-center)+vec2(0.,9.))/16.;
-  if(abs(q.x)>1.08 || q.y< -1.08 || q.y>2.22)return vec4(0.);
+  if(abs(q.x)>1.08 || q.y< -1.08 || q.y>2.25)return vec4(0.);
+
+  // Center a pixel on the tip and rotate the grid with the ruby.
+  const float cellSize=.10;
+  q=round(q/cellSize)*cellSize;
 
   // A unit sphere and its tangent cone, pitched towards the camera.
   const float h=2.18;
@@ -102,7 +75,7 @@ vec4 droplet(vec2 art){
   vec3 axis=vec3(0.,cos(pitch),sin(pitch));
   float height=h*axis.y, slope=1./height;
   float edge=q.y<slope ? length(q)-1. : abs(q.x)*sqrt(1.-slope*slope)+q.y*slope-1.;
-  float aa=.042/camera.z;
+  float aa=cellSize*.5;
   if(edge>aa)return vec4(0.);
 
   // Solve the front intersection along Z and take the surface normal.
@@ -122,10 +95,10 @@ vec4 droplet(vec2 art){
   float key=bell((n.x+.48+tilt.x)*3.1)*bell((along-.48)*1.12);
   float strip=bell((n.x+.54+tilt.x)*7.5)*bell((along-.4)*1.72);
   float rim=bell((facing-.48)*8.)*(1.-smoothstep(-.62,.18,n.y));
-  float side=bell((facing-.38)*14.)*bell((along-.55)*.96);
+  float side=bell((facing-.38)*8.)*bell((along-.55)*.96);
   vec3 ruby=vec3(.105,.006,.047)+vec3(.44,.012,.052)*sat(.45-n.x+.28*n.y);
   ruby+=vec3(.92,.24,.15)*key+vec3(1.,.79,.52)*strip;
-  ruby+=vec3(1.1,.56,.4)*(rim+side*.85+shine(r,vec3(-.9,.4,.23),13.));
+  ruby+=vec3(1.1,.56,.4)*(rim+side*.64+shine(r,vec3(-.9,.4,.23),13.));
   vec3 through=refract(-eye,n,.72);
   float focus=bell((through.y-.29)*16.)*bell((through.x-.04)*5.);
   ruby+=vec3(.94,.38,.22)*focus+vec3(.53,.044,.05)*sq(1.-facing);
@@ -151,31 +124,31 @@ vec4 constellation(vec2 art,vec4 pc){
   vec4 ring=vec4(1.,.95,.79,coverage*posterAlpha);
   vec2 border=min(art,vec2(280.,152.)-art);
   dust.a*=posterAlpha*smoothstep(1.,9.,min(border.x,border.y));
-  vec4 drop=droplet(art);
-  drop.a*=posterAlpha;
-  vec4 scene=pos.y<0. ? over(ring,over(pc,dust)) : over(pc,over(ring,dust));
-  return over(drop,scene);
+  return pos.y<0. ? over(ring,over(pc,dust)) : over(pc,over(ring,dust));
 }
 
-// Ordered print screen shared by the cabinet, glass, stars and droplet.
-vec3 dither(vec3 color){
-  float threshold=ordered();
+// The CRT has its own low-resolution grid.
+vec3 dither(vec3 color,float screen){
+  const int bayer[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);
+  float scale=max(1.,floor(resolution.x/400.));
+  ivec2 dotPos=ivec2(gl_FragCoord.xy/scale)&3;
+  float threshold=(float(bayer[dotPos.x+4*dotPos.y])+.5)/16.;
   vec3 ink=floor(clamp(color,0.,1.)*6.+threshold)/6.;
-  return mix(color,ink,.9*posterAlpha);
+  return mix(color,ink,.9*posterAlpha*(1.-screen));
 }
 
 void main(){
   vec2 xy=(gl_FragCoord.xy-.5*resolution)/min(resolution.x,resolution.y);
   vec2 art=(gl_FragCoord.xy-camera.xy)/camera.z+mix(vec2(140.,76.),vec2(138.,90.75),face);
   if(dive<1.){
-    pixel=renderComputer(art);
+    float screen;
+    pixel=renderComputer(art,screen);
     if(posterAlpha>0.){
       pixel=constellation(art,pixel);
-      pixel.rgb=dither(pixel.rgb);
-    }
-    if(storm>0. && pixel.a<.8){
-      vec4 spark=lightning(art);
-      if(spark.a>pixel.a)pixel=spark;
+      pixel.rgb=dither(pixel.rgb,screen);
+      vec4 drop=droplet(art);
+      drop.a*=posterAlpha;
+      pixel=over(drop,pixel);
     }
     if(face>0.){
       float halo=bell(length(xy)*2.8)*(.13+.09*pulse);

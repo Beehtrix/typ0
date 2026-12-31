@@ -1,5 +1,6 @@
 import { cp, mkdir, rm } from "node:fs/promises"
 import { render } from "./render"
+import { commands, crest } from "./src/Wave"
 import { fetchStars } from "./src/stars"
 import { check } from "./wasm/check"
 
@@ -37,7 +38,21 @@ const withPreview = (page: string) => page.replaceAll("favicon.svg", favicon).re
 const css = "Home.css?v=" + await hash("Home.css")
 const styles = `<link rel="stylesheet" href="../${css}">`
 const inline = (await Bun.file(out + "/Home.css").text()).replaceAll("/fonts/", "./fonts/")
+// Match the canvas at time zero even before the module has loaded.
+const strips = Array.from({length:50}, (_,i) => `<use href="#strip" x="${i*8}" y="${10+crest(i*8)}"/>`).join("")
+const rows = Array.from({length:11}, (_,i) => `<use href="#commands" x="-${i*173}" y="${26+i*15}"/>`).join("")
+const wave = `<svg class="crest" aria-hidden="true"><defs>
+  <text id="commands" fill="var(--bs-red)" style="white-space:pre">${commands.repeat(3)}</text>
+  <g id="strip">
+    <rect width="8" height="46" y="-20" fill="var(--bs-ground)"/>
+    <rect width="7" height="16" fill="var(--bs-red)"/>
+    <rect width="7" height="9" y="17" fill="var(--bs-red-shadow)"/>
+  </g>
+  <pattern id="rows" width="${commands.length}ch" height="200" patternUnits="userSpaceOnUse">${rows}</pattern>
+  <pattern id="blocks" width="400" height="50" patternUnits="userSpaceOnUse">${strips}</pattern></defs>
+  <rect width="100%" height="100%" fill="url(#rows)"/><rect width="100%" height="50" fill="url(#blocks)"/></svg>`
 const page = pages.home.replace("<!-- styles -->", () => `<style>${inline}</style>`)
+  .replace("<!-- crest -->", () => wave)
   .replace("./Home.js", "./Home.js?v=" + await hash("Home.js"))
   .replace(`./${name}.wasm`, `./${name}.wasm?v=${Bun.hash(agent).toString(36)}`)
 await Bun.write(out + "/index.html", withPreview(page))

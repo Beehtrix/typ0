@@ -72,6 +72,42 @@ export function machineSound(hold: number) {
   }
 }
 
+// One struck A with slightly detuned strings and faster decay in the upper partials.
+let key: AudioBuffer | undefined
+function piano(ac: AudioContext) {
+  if (key) return key
+  key = ac.createBuffer(1, 52800, 24000)
+  const pcm = key.getChannelData(0)
+  for (let i=0; i<pcm.length; i++) {
+    const t = i/key.sampleRate, a = 2*Math.PI*220*t
+    const strings = .46*Math.sin(a)+.3*Math.sin(a*1.0019)+.24*Math.sin(a*.9988)
+    const body = strings+.53*Math.sin(a*2.001)*Math.exp(-1.9*t)
+    const attack = .32*Math.sin(a*3.004)+.14*Math.sin(a*4.01)+.16*Math.sin(a*5.018)
+    const hammer = (Math.random()-.5)*Math.exp(-152*t)
+    pcm[i] = .65*Math.min(1,t*300)*(body*Math.exp(-2.3*t)+attack*Math.exp(-7*t)+hammer)*(1-(t/2.2)**6)
+  }
+  return key
+}
+
+// The crack reaches the listener before the low, rolling reflections.
+function thunder(ac: AudioContext) {
+  const sample = ac.createBuffer(1, 67200, 24000)
+  const pcm = sample.getChannelData(0)
+  let bass = 0, mid = 0, ground = 0
+  for (let i=0; i<pcm.length; i++) {
+    const t = i/sample.sampleRate
+    const noise = Math.random()*2-1
+    mid += .19*(noise-mid)
+    bass += .03*(mid-bass)
+    ground += .006*(bass-ground)
+    const crack = Math.exp(-32*t)+.53*Math.exp(-48*Math.abs(t-.084))
+    const tail = 1+.34*Math.sin(17*t)+.27*Math.cos(29*t)+.17*Math.sin(43*t)
+    const rumble = (bass-ground)*8*tail*Math.exp(-1.42*t)
+    pcm[i] = Math.min(1,t*380,10*(2.8-t))*Math.tanh((noise*.4+mid*2)*crack+rumble)
+  }
+  return sample
+}
+
 // One bar of percussion lasts two seconds. Synthesize the drum heads once per run.
 export const beat = .5
 function rhythm(ac: AudioContext, bus: GainNode, open: number) {
@@ -149,6 +185,10 @@ function rhythm(ac: AudioContext, bus: GainNode, open: number) {
     }
   }
 
+  const note = piano(ac)
+  for (const [step,semitones] of [[-40,0],[-26,12],[-16,7],[-10,8],[-6,7],[-3,13]]) {
+    play(note,step,.123,2**(semitones/12))
+  }
   for (let step=-44; step<-2; step+=4) {
     const intensity = (step+48)/48
     play(kick,step,.135+.1*intensity)
@@ -160,6 +200,16 @@ function rhythm(ac: AudioContext, bus: GainNode, open: number) {
 
   return {
     drop() {
+      const thunderclap = thunder(ac)
+      for (const [step,rate] of [[0,1.08],[24,.82],[44,1.23],[64,.92],[80,.73]]) {
+        play(thunderclap,step+1.2,.25,rate)
+      }
+      for (const [step,semitones] of [
+        [0,-12],[.2,0],[12,15],[24,10],[31,16],[48,-7],[60,5],
+        [68,12],[74,13],[78,12],[81,19],[84,20],[96,-12],
+      ]) {
+        play(note,step,.126,2**(semitones/12))
+      }
       for (let bar=0; bar<7; bar++) {
         const base = bar*16
         const root = [55,55,65.41,49,43.65,49,55][bar]

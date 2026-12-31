@@ -34,6 +34,112 @@ function program(gl: WebGL2RenderingContext, fragment: string) {
 const clamp = (x: number) => Math.max(0, Math.min(1, x))
 const still = matchMedia("(prefers-reduced-motion: reduce)")
 
+// The glass canvas is still inside the hero when the first strikes arrive.
+function edgeStorm(x: number, y: number) {
+  const canvas = document.createElement("canvas")
+  canvas.className = "storm"
+  canvas.setAttribute("aria-hidden","true")
+  const w = innerWidth, h = innerHeight
+  const ratio = Math.min(devicePixelRatio,Math.sqrt(1500000/(w*h)))
+  canvas.width = Math.round(w*ratio)
+  canvas.height = Math.round(h*ratio)
+  const ctx = canvas.getContext("2d")!
+  ctx.scale(ratio,ratio)
+  ctx.lineJoin = "round"
+  document.body.append(canvas)
+
+  // Fixed paths let the bright leading edge travel inwards before fading.
+  const bolts = Array.from({length:22}, (_,i) => {
+    const side = i%4
+    const u = .08+.84*Math.random()
+    const sx = side===0 ? 0 : side===2 ? w : w*u
+    const sy = side===1 ? h : side===3 ? 0 : h*u
+    const dx = (i<18 ? x : w/2)-sx, dy = (i<18 ? y : h/2)-sy
+    const length = Math.min(Math.hypot(dx,dy)*.57,Math.min(w,h)*(.34+.27*Math.random()))
+    const angle = Math.atan2(dy,dx)+.44*(Math.random()-.5)
+    const main = new Path2D(), forks = new Path2D()
+    main.moveTo(0,0)
+    let offset = 0
+    for (let j=1; j<=48; j++) {
+      const a = length*(j+.92*(Math.random()-.5))/48
+      offset = .84*offset+length*.065*(Math.random()-.5)
+      if (j===40) forks.moveTo(a,offset)
+      if (j<=40) main.lineTo(a,offset)
+      else forks.lineTo(a,offset)
+      if (j===9 || j===22 || j===34) {
+        forks.moveTo(a,offset)
+        const spread = (Math.random()<.5 ? -1 : 1)*length*(.012+.014*Math.random())
+        for (let k=1; k<=9; k++) {
+          forks.lineTo(a+length*k*.022,offset+spread*k+length*.05*(Math.random()-.5))
+        }
+      }
+    }
+    return {sx,sy,angle,length,main,forks}
+  })
+  const sparks = Array.from({length:Math.min(150,Math.round(w/7))}, () => ({
+    angle:Math.random()*Math.PI*2, phase:Math.random(), speed:.55+.6*Math.random(),
+  }))
+  const reach = Math.hypot(w,h)*.8
+  let last = -1
+  return {
+    move(t: number) {
+      if (t>=11.5) {
+        if (canvas.isConnected) canvas.remove()
+        return
+      }
+      if (t-last<.022) return
+      last=t
+      ctx.clearRect(0,0,w,h)
+      const step = Math.floor(t/beat)
+      for (let i=Math.max(0,step-1); i<=step && i<bolts.length; i++) {
+        const age = t-i*beat
+        const b = bolts[i]
+        const light = (1-clamp((age-.13)/.72))**2*(.72+.28*clamp(t/6))
+        ctx.save()
+        ctx.translate(b.sx,b.sy)
+        ctx.rotate(b.angle)
+        ctx.beginPath()
+        ctx.rect(-3,-b.length,b.length*clamp(age/.12)+3,2*b.length)
+        ctx.clip()
+        ctx.strokeStyle = "#ff2024"
+        ctx.globalAlpha = light*.16
+        ctx.lineWidth = 13
+        ctx.stroke(b.main)
+        ctx.globalAlpha = light*.48
+        ctx.lineWidth = 5
+        ctx.stroke(b.main)
+        ctx.lineWidth = 2
+        ctx.stroke(b.forks)
+        ctx.strokeStyle = "#fff1cd"
+        ctx.globalAlpha = light
+        ctx.lineWidth = 1.7
+        ctx.stroke(b.main)
+        ctx.lineWidth = .8
+        ctx.stroke(b.forks)
+        ctx.restore()
+      }
+      if (t>=9.25) return
+      const strength = clamp(t/.45)*clamp((9.25-t)/.7)
+      for (const p of sparks) {
+        const u = (t*p.speed+p.phase)%1
+        const radius = reach*(1-u)**2
+        const angle = p.angle+u*u*2.25
+        const tail = .009+.015*u
+        const outer = reach*(1-u+tail)**2
+        const back = angle-4.5*u*tail
+        ctx.globalAlpha = strength*Math.sin(Math.PI*u)*.78
+        ctx.strokeStyle = p.speed>.9 ? "#ff443c" : "#ffdeb0"
+        ctx.lineWidth = p.speed*1.8
+        ctx.beginPath()
+        ctx.moveTo(x+radius*Math.cos(angle),y+radius*Math.sin(angle))
+        ctx.lineTo(x+outer*Math.cos(back),y+outer*Math.sin(back))
+        ctx.stroke()
+      }
+    },
+    reset: () => canvas.remove(),
+  }
+}
+
 function debris(x: number, y: number) {
   const restore: (() => void)[] = []
   const title = document.querySelector(".hero-title")!
@@ -68,16 +174,21 @@ function debris(x: number, y: number) {
     if (!r.width || !r.height || r.top > innerHeight || r.bottom < 0) return []
     const dx = r.left + r.width/2 - x, dy = r.top + r.height/2 - y
     const distance = Math.min(1, Math.hypot(dx, dy) / innerWidth)
-    const delay = i < letters.length ? i * .225 : 1.6 + distance * 3 + (i%4)*.42
-    const duration = 1.8 + distance * .68
+    const phase = Math.random()*Math.PI*2
+    const spin = Math.sin(phase)
+    const delay = i < letters.length ? Math.max(0,i*.17+spin*.15) : .62+distance*3.1+Math.random()*1.72
+    const duration = 1.35 + distance*.8 + Math.random()*.65
     const frames = Array.from({ length: 41 }, (_, j) => {
       const t = j / 40, pull = t*t*(3-2*t)
-      const a = (dy > Math.abs(dx)*.65 ? 1 : -1)*pull*(.37 + pull**3*1.14)
-      const radius = 1 - pull
+      const tug = Math.sin(Math.PI*t)*(1-t)
+      const wobble = tug*Math.sin(phase+t*13)
+      const turn = dy > Math.abs(dx)*.65 ? 1 : -1
+      const a = turn*pull*(.54+pull**3*1.52)+tug*.52*spin+.095*wobble
+      const radius = (1-pull)*(1+.11*wobble+.06*tug)
       const sx = (dx*Math.cos(a)-dy*Math.sin(a))*radius - dx
       const sy = (dy*Math.cos(a)+dx*Math.sin(a))*radius - dy
       return {
-        translate: sx+"px "+sy+"px", rotate: (a*(1+i%3*.42))+"rad",
+        translate: sx+"px "+sy+"px", rotate: (a*(1+i%3*.42)+spin*pull*2.4+wobble*.54)+"rad",
         scale: (1-pull*.73-t**12*.27)+" "+(1-pull),
         filter: "brightness("+(1+.96*pull)+")",
       }
@@ -90,10 +201,13 @@ function debris(x: number, y: number) {
     restore.push(() => animation.cancel())
     return { animation, delay, end: delay + duration }
   })
+  const storm = edgeStorm(x,y)
+  restore.push(storm.reset)
   let stream: ReturnType<typeof waveStream> | undefined
   let done = false
   return {
     move(seconds: number) {
+      storm.move(seconds)
       if (done && seconds >= 9.2) return
       done = seconds >= 9.2
       if (!stream && seconds >= 5) {
@@ -140,9 +254,14 @@ function waveStream(x: number, y: number) {
       headline.style.setProperty("--horizon",String(rest*rest))
       strips.forEach((slice,i) => {
         const dx = x-r.left-i*32-16, dy = y-r.top-r.height/2
-        const u = clamp((t-2*Math.abs(dx)/r.width-(i%3)*.087)/1.84)
+        const phase = i*2.4
+        const u = clamp((t-1.82*Math.abs(dx)/r.width-.21*(1+Math.sin(phase)))/1.84)
         const k = u*u*(3-2*u)
-        slice.style.transform = "translate("+(dx*k)+"px,"+(dy*k+Math.sin(u*Math.PI)*Math.abs(dx)*.23)+"px) rotate("+(-u*dx*.065)+"deg) scale("+(1-k)+")"
+        const arc = Math.sin(u*Math.PI)
+        const drift = arc*Math.min(94,r.width*.09)
+        const sx = dx*k+drift*Math.sin(phase+u*5)
+        const sy = dy*k+arc*Math.abs(dx)*.19+drift*Math.cos(phase)
+        slice.style.transform = "translate("+sx+"px,"+sy+"px) rotate("+(-u*dx*.085+arc*41*Math.sin(phase))+"deg) scale("+(1-k)+")"
       })
     },
     reset() {
@@ -178,7 +297,7 @@ function mount(orbit: HTMLElement, display: Display) {
   gl.uniform2f(uniform("resolution"),w,h)
   gl.uniform3f(uniform("camera"),w/2,h/2,w/280)
   gl.uniform1f(uniform("posterAlpha"),1)
-  for (const name of ["time","press","boot","intake","pulse","face","storm","dive","blackout"]) gl.uniform1f(uniform(name),0)
+  for (const name of ["time","press","boot","intake","pulse","face","dive","blackout"]) gl.uniform1f(uniform(name),0)
   canvas.style.removeProperty("opacity")
   canvas.className = ""
   if (canvas.parentElement !== orbit) orbit.append(canvas)
@@ -186,7 +305,8 @@ function mount(orbit: HTMLElement, display: Display) {
 
 export async function machine(power: HTMLButtonElement) {
   const orbit = power.parentElement!
-  const image = orbit.querySelector("img")!
+  const image = new Image()
+  image.src = "./orbit.webp"
   await image.decode()
   let display = createScreen(image)
   if (!display) return
@@ -198,7 +318,7 @@ export async function machine(power: HTMLButtonElement) {
 
   function draw(now: number) {
     const {gl, uniform} = display!
-    const dt = Math.min(.08, (now-last)/1000)
+    const dt = last ? Math.min(.08, (now-last)/1000) : 0
     if (!still.matches) {
       frame = requestAnimationFrame(draw)
       if (last && dt < (tracking ? .014 : .032)) return
@@ -210,7 +330,7 @@ export async function machine(power: HTMLButtonElement) {
     const nod = drift ? .024*Math.sin(clock*1.42) : y
     yaw = advance(yaw.x,yaw.v,pan,dt,.45)
     pitch = advance(pitch.x,pitch.v,nod,dt,.45)
-    gl.uniform1f(uniform("drift"),still.matches ? 0 : now*.001)
+    gl.uniform1f(uniform("drift"),still.matches ? 0 : clock)
     gl.uniform2f(uniform("tilt"),yaw.x,pitch.x)
     gl.drawArrays(gl.TRIANGLES,0,3)
   }
@@ -232,7 +352,8 @@ export async function machine(power: HTMLButtonElement) {
     cancelAnimationFrame(frame)
     power.toggleAttribute("data-down", true)
     playSfx("power")
-    active = sequence(orbit,display,yaw.x,pitch.x,() => {
+    active = sequence(orbit,display,yaw.x,pitch.x,clock,elapsed => {
+      if (!still.matches) clock += elapsed
       active = undefined
       power.removeAttribute("data-down")
       refresh()
@@ -297,7 +418,7 @@ export async function machine(power: HTMLButtonElement) {
   power.hidden = false
 }
 
-function sequence(orbit: HTMLElement, display: Display, yaw: number, pitch: number, done: () => void) {
+function sequence(orbit: HTMLElement, display: Display, yaw: number, pitch: number, clock: number, done: (elapsed: number) => void) {
   const started = performance.now()
   const {canvas, gl, uniform} = display
   const quiet = still.matches
@@ -322,7 +443,7 @@ function sequence(orbit: HTMLElement, display: Display, yaw: number, pitch: numb
     if (!running && !document.hidden) playSfx("release")
     restore()
     if (flying) canvas.remove()
-    done()
+    done((performance.now()-started)/1000)
   }
   function fly(t: number) {
     if (!flying) {
@@ -337,8 +458,8 @@ function sequence(orbit: HTMLElement, display: Display, yaw: number, pitch: numb
       gl.viewport(0,0,canvas.width,canvas.height)
       gl.uniform2f(uniform("resolution"),canvas.width,canvas.height)
     }
-    const face = smooth((t-9.25)/1.68)
-    const zoom = clamp((t-11)/1.65)
+    const face = smooth((t-9.25)/1.25)
+    const zoom = clamp((t-10.5)/2.15)
     const ratio = canvas.width/innerWidth
     const size = Math.min(innerWidth,innerHeight)
     const width = r.width*(1-face)+face*size*1.14
@@ -356,10 +477,8 @@ function sequence(orbit: HTMLElement, display: Display, yaw: number, pitch: numb
   }
   function ingest(t: number, pulse: number) {
     objects?.move(t)
-    const pressure = smooth((t-1.7)/6.5)*(1-smooth((t-8.55)/.7))
-    const shock = pressure*(.4+.6*pulse)
-    const bolts = smooth((t-3.7)/3.8)*(1-smooth((t-10.7)/.85))
-    gl.uniform1f(uniform("storm"),bolts)
+    const pressure = (.32*smooth(t/.45)+.68*smooth(t/7.8))*(1-smooth((t-8.55)/.7))
+    const shock = pressure*(.46+.54*pulse)
     if (t>=9.25) return fly(t)
     const shake = Math.min(8,r.width*.021)*shock
     const x = shake*(Math.sin(t*72)+.45*Math.cos(t*113))
@@ -389,7 +508,7 @@ function sequence(orbit: HTMLElement, display: Display, yaw: number, pitch: numb
     }
     gl.uniform1f(uniform("intake"),quiet ? Number(running) : clamp(t/.74))
     gl.uniform1f(uniform("pulse"),pulse)
-    gl.uniform1f(uniform("drift"),quiet ? 0 : now*.001)
+    gl.uniform1f(uniform("drift"),quiet ? 0 : clock+elapsed)
     gl.uniform1f(uniform("time"),quiet ? 1 : elapsed)
     gl.uniform1f(uniform("boot"),quiet ? 0 : clamp((elapsed-.48)/(hold-.48)))
     gl.uniform1f(uniform("press"),quiet ? 1 : clamp(elapsed/.09))

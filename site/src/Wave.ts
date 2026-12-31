@@ -1,6 +1,8 @@
-const commands = " /help /diff /undo /redo /sandbox --mode ask git status git diff blood check blood build --release blood test race --check read edit write grep glob shell /model /connect ask --json /resume /compact /fork git add git commit "
+export const commands = " /help /diff /undo /redo /sandbox --mode ask git status git diff blood check blood build --release blood test race --check read edit write grep glob shell /model /connect ask --json /resume /compact /fork git add git commit "
 
 const footer = " git clone git switch -c fix /help /model /diff /undo /redo /compact /fork git status git add git commit git push gh pr create gh pr review gh pr merge "
+
+export const crest = (x: number) => Math.round(9*Math.sin(2*Math.PI*x/400))
 
 export function wave(canvas: HTMLCanvasElement) {
   const text = canvas.closest("footer") ? footer : commands
@@ -27,11 +29,10 @@ export function wave(canvas: HTMLCanvasElement) {
     if (!width || !height) return
     ctx.clearRect(0, 0, width, height)
     ctx.drawImage(texture, 0, 0, width, height)
-    // The initial crest crosses the grid's waterline at each label.
     const rise = Math.min(1, time / .65)
     const motion = rise * rise * (3 - 2 * rise)
     for (let x = 0; x < width; x += 8) {
-      const rest = motion < 1 ? 9 * Math.sin(6 * Math.PI * x / width) : 0
+      const rest = motion < 1 ? crest(x) : 0
       const y = Math.round(height * .38 + rest * (1 - motion) + offset(x) * motion)
       ctx.clearRect(x, 0, 8, y + 26)
       ctx.fillStyle = red
@@ -63,8 +64,10 @@ export function wave(canvas: HTMLCanvasElement) {
     ink.fillStyle = fade
     const period = ink.measureText(text).width
     const row = text.repeat(1 + Math.ceil(width / period))
-    for (let i = 0; i * 15 < height + 15; i++) ink.fillText(row, -Math.round(i * 173 % period), i * 15)
+    const baseline = Math.round(height*.38)+16
+    for (let i = 0; baseline+i*15 < height+15; i++) ink.fillText(row, -Math.round(i * 173 % period), baseline+i*15)
     paint()
+    canvas.parentElement!.querySelector(".crest")?.remove()
   }
   const tick = (now: number) => {
     if (now - last >= 32) {
@@ -87,15 +90,16 @@ export function wave(canvas: HTMLCanvasElement) {
     over = true
   }
   const leave = () => { over = false }
+  if (!canvas.closest("footer")) resize()
   const view = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting
     if (visible && (width !== canvas.clientWidth || height !== canvas.clientHeight)) resize()
     play()
   })
-  const size = new ResizeObserver(() => { if (visible) resize() })
+  const size = new ResizeObserver(() => { if (visible && (width !== canvas.clientWidth || height !== canvas.clientHeight)) resize() })
   view.observe(canvas)
   size.observe(canvas)
-  document.fonts.ready.then(() => { if (visible) resize() })
+  document.fonts.ready.then(() => { if (width) resize() })
   still.addEventListener("change", play)
   canvas.addEventListener("pointermove", ripple)
   canvas.addEventListener("pointerdown", ripple)
