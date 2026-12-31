@@ -24,6 +24,7 @@ class FxWithEffort(Fx):
     @override
     def _build_settings(self):
         settings = super()._build_settings()
+        settings["permission"] = {"*": "allow", "web_fetch": "deny", "web_search": "deny"}
         effort = self.options.reasoning_effort
         for provider in settings.get("providers", {}).values():
             provider["model_metadata"] = {self._execution_model_name(): {

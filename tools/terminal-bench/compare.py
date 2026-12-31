@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Several harnesses at the same time on the same tasks: same model, provider, effort and limits, no web tools.
+"""Several harnesses on the same tasks, model, routing policy, effort and limits.
 
 usage: OPENROUTER_API_KEY=... BUDGET_USD=... compare.py OUT PASSES TASKS HARNESS...
 TASKS is a file with one name per line. HARNESS is NAME[@VERSION], with NAME one of pi, opencode-v2, fx, pikachu, or self=FOLDER with the
@@ -39,6 +39,9 @@ def start(spec, number):
     options = []
     if name == "self":
         env["AGENT_BUILDS"] = str(Path(folder).resolve())
+    elif name == "fx":
+        # Full access skips fx's permission rules.
+        options += ["--ak", "permission_mode=auto"]
     elif name != "pikachu":
         options += ["--ak", "disable_web_search=true"]
     if name == "opencode-v2":  # It names its sessions with a second model of another vendor.

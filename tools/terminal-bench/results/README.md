@@ -25,7 +25,7 @@ Each executable started once to warm the cache, then 11 times in shuffled order,
 
 These are independent runs on selected tasks. They do not give a full-suite score. The two sets overlap and use different concurrency. Compare agents within each model only.
 
-We used Harbor 0.32.0 under Linux x86-64 emulation in Docker. The five agents received the same model and high reasoning effort setting through OpenRouter. Each model had one provider at launch. Native web tools were disabled. Shell commands could access the network. [Protocol and commands](../README.md).
+We used Harbor 0.32.0 under Linux x86-64 emulation in Docker. The five agents received the same model and high reasoning effort setting through OpenRouter. Each model had one provider at launch. We requested restrictions on native web tools. The [tool audit](models.md#native-web-tool-audit) found an exception in fx. Shell commands could access the network. [Protocol and commands](../README.md).
 
 The five-agent runs use the [published v0.2.9 Linux x86-64 binary](https://github.com/galfrevn/typ0/releases/tag/v0.2.9) for typ0, with SHA-256 `544dbecb70a76db1285ced5404ad7cdcded8b144a8ad63dc077155f2c10393a6`. The other agents are fx 0.0.21, OpenCode 2.7.0, Pi 1.12.0 and Pikachu 1.1.2.
 
@@ -44,6 +44,8 @@ Each comparison includes only task and pass pairs recorded for all five agents. 
 | Pikachu | 54/63 (85.7%) | 2 | 61.0 s | 128.8 s | 106.9 s | 54/61 (88.5%) |
 | typ0 | 54/63 (85.7%) | 2 | 46.9 s | 135.3 s | 103.5 s | 54/61 (88.5%) |
 | fx | 52/63 (82.5%) | 2 | 84.6 s | 175.3 s | 99.3 s | 52/61 (85.2%) |
+
+The fx logs show one `web_fetch` call to Hugging Face on each pass of `count-dataset-tokens`. Excluding these three attempts for every agent, OpenCode passed 53/60, Pi and the release each passed 52/60, Pikachu passed 51/60 and fx passed 49/60. The release still had the lowest median execution time at 42.9 s.
 
 On the 61 attempts with a verdict for all five, Pi and v0.2.9 both passed 52 and both failed four. Of the five where the two disagreed, Pi passed three and v0.2.9 passed two. In the comparison between OpenCode and v0.2.9, each passed five that the other missed. Two attempts without a verdict for v0.2.9 count as failures in the full table. Pi had the lowest mean execution time.
 

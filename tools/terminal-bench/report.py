@@ -14,6 +14,7 @@ parser.add_argument("out", type=Path)
 parser.add_argument("-v", action="store_true", help="show every trial")
 parser.add_argument("--paired", action="store_true", help="compare only task and pass pairs recorded for all harnesses")
 parser.add_argument("--verified-only", action="store_true", help="compare pairs with a verifier reward for every harness")
+parser.add_argument("--exclude-web-calls", action="store_true", help="keep matched pairs with logs and no recorded native web calls")
 parser.add_argument("--csv", action="store_true", help="write one row per recorded trial, without any session contents")
 args = parser.parse_args()
 out = args.out
@@ -22,6 +23,26 @@ checksums = {}
 versions = {}
 prices = about["pricing"]
 fresh_rate, cached_rate, output_rate = (float(prices[k]) for k in ("prompt", "input_cache_read", "completion"))
+WEB = {"web_fetch", "web_search", "webfetch", "websearch", "search_web", "fetch"}
+
+
+def event_web_calls(path):
+    if not path.is_file():
+        return None
+    count = 0
+    seen = False
+    with path.open(errors="replace") as log:
+        for line in log:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                return count or None
+            if not isinstance(event, dict):
+                return count or None
+            seen = True
+            if event.get("type") == "tool_start" and event.get("tool") in WEB:
+                count += 1
+    return count if seen else None
 
 
 def seconds(span):
@@ -50,11 +71,20 @@ def read_trial(path):
     total, cached, output = (used.get(k) for k in ("n_input_tokens", "n_cache_tokens", "n_output_tokens"))
     steps = (used.get("metadata") or {}).get("steps")
     trajectory = path.parent / "agent/trajectory.json"
+    web = None
     if trajectory.exists():
-        metrics = [s["metrics"] for s in json.loads(trajectory.read_text())["steps"] if s.get("metrics")]
+        trace = json.loads(trajectory.read_text())["steps"]
+        if trace:
+            web = sum(call.get("function_name") in WEB for step in trace for call in step.get("tool_calls") or [])
+        metrics = [s["metrics"] for s in trace if s.get("metrics")]
         steps = steps or len(metrics)
         if harness == "opencode-v2" and output is not None:
             output += sum((m.get("extra") or {}).get("reasoning_tokens") or 0 for m in metrics)
+    elif harness == "self":
+        web = event_web_calls(path.parent / "agent/events.jsonl")
+    if web != 0:
+        reason = f"{web} native web call(s)" if web else "no readable tool trace"
+        print(f"{harness} pass {number} {task}: {reason}", file=sys.stderr)
     error = (data.get("exception_info") or {}).get("exception_type")
     reward = ((data.get("verifier_result") or {}).get("rewards") or {}).get("reward")
     cost = None
@@ -65,7 +95,8 @@ def read_trial(path):
                 version=version, task_checksum=checksums[task],
                 passed=int(reward == 1), verified=int(reward is not None), error=error or "",
                 setup_s=seconds(data.get("agent_setup")), agent_s=seconds(data.get("agent_execution")),
-                input_tokens=total, cached_tokens=cached, output_tokens=output, steps=steps, estimated_usd=cost)
+                input_tokens=total, cached_tokens=cached, output_tokens=output, steps=steps, estimated_usd=cost,
+                native_web_calls=web)
 
 
 runs = defaultdict(dict)
@@ -92,7 +123,9 @@ if "passes" in about:
 common = set.intersection(*(set(items) for items in runs.values())) if runs else set()
 if args.verified_only:
     common = {k for k in common if all(items[k]["verified"] for items in runs.values())}
-if args.paired or args.verified_only:
+if args.exclude_web_calls:
+    common = {k for k in common if all(items[k]["native_web_calls"] == 0 for items in runs.values())}
+if args.paired or args.verified_only or args.exclude_web_calls:
     for name, items in runs.items():
         runs[name] = {k: items[k] for k in sorted(common)}
 rows = [row for items in runs.values() for row in items.values()]

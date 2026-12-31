@@ -13,6 +13,7 @@ export JOBS=3 BUDGET_USD=35
 tools/terminal-bench/compare.py build/jobs 3 tools/terminal-bench/tasks.txt \
     self=dist pi@1.12.0 opencode-v2@2.7.0 fx@0.0.21 pikachu
 python3 tools/terminal-bench/report.py build/jobs --paired
+python3 tools/terminal-bench/report.py build/jobs --exclude-web-calls
 python3 tools/terminal-bench/report.py build/jobs --csv > build/trials.csv
 ```
 
@@ -22,7 +23,7 @@ Use an empty output folder. Each pass starts all five harnesses and waits for al
 
 - The default model is `z-ai/glm-5.3-flashx`. The runner checks that one provider serves the model when the run starts. OpenCode uses the same model to title its sessions.
 - Each harness receives `high` reasoning effort. The [fx adapter](others.py) supplies model metadata so fx can send this setting. Providers control how they interpret it.
-- Native web search and fetch tools are disabled to limit access to published solutions. Shell commands can use the network to install packages.
+- The runner requests restrictions on native web tools. Shell commands retain network access. The original fx adapter ran with full access, which bypassed its permission checks. The current adapter uses automatic mode with explicit denials for web search and fetch. See the [observed exceptions](results/models.md#native-web-tool-audit).
 - The tasks set the time limits. Installation has its own timeout. No agent has a separate per-task dollar cap.
 - [The 21 tasks](tasks.txt) have expert estimates of at most 30 minutes, execution limits of at most 20 minutes and a 2 GB memory limit. The selection excludes two challenges involving a script filter bypass and extracting a flag from a vulnerable program. Apple silicon emulates x86-64, so compare runs on the same machine.
 
@@ -41,6 +42,10 @@ MODEL=meta/muse-glimmer-1.5 ROUTING=auto JOBS=1 BUDGET_USD=10 \
 By default the runner requires one provider. With `ROUTING=auto`, OpenRouter can route each request to a different endpoint. The runner records the candidate providers at launch. For models with multiple providers the report applies the model catalog prices to every harness. Actual invoices and latency depend on routing. Interpret the comparison as an end-to-end measurement with that routing policy.
 
 ## Reading the numbers
+
+Check stderr for native web calls and unavailable traces. New CSV exports include `native_web_calls` from Harbor tool calls or local tool-start events. The count includes denied attempts. An empty value means no usable trace. The original CSVs predate this field.
+
+`--exclude-web-calls` removes the same task and pass for every agent when one log has a recorded native web call or no usable trace. This sensitivity check cannot detect access through shell commands or calls missing from incomplete logs. Report both sets of results.
 
 `--paired` compares only tasks from the same pass recorded for every harness. While work is in progress this favors faster tasks. The default report shows all recorded attempts, including failures without a verifier result. Unverified attempts count as unsuccessful. Use `-v` for individual attempts or `--csv` to export measurements and task checksums without prompts, commands or session contents.
 

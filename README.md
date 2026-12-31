@@ -122,7 +122,7 @@ Time and memory are medians of 11 shuffled launches per agent on an Apple M3 Pro
 
 [Explore the charts](https://typ0.sh/#bench) · [Reproduce the comparison](site/README.md#benchmarks) · [Raw data](site/bench/compare.json) · [Later build without Docker workloads](tools/terminal-bench/results/models.md#native-macos-startup-after-the-comparison)
 
-We also ran five agents on [three Terminal-Bench 2.1 tasks](tools/terminal-bench/results/models.md) with three attempts per task. Build `cf73129` tied OpenCode and Pikachu for the most passes with each model. Only one task separated the scores.
+We also ran five agents on [three Terminal-Bench 2.1 tasks](tools/terminal-bench/results/models.md) with three attempts per task. Build `cf73129` tied OpenCode and Pikachu for the most passes with each model. Only one task separated the scores. [Excluding one DeepSeek round with an fx web request](tools/terminal-bench/results/models.md#native-web-tool-audit) leaves 6/8 for this build and 7/8 for OpenCode and Pikachu.
 
 | Model | Passed | Median execution | Fastest median | Lowest estimated cost per success |
 | --- | ---: | ---: | --- | --- |

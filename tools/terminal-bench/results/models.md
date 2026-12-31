@@ -1,6 +1,6 @@
 # DeepSeek and Muse on three Terminal-Bench 2.1 tasks
 
-**Commit `cf73129` tied OpenCode and Pikachu with 7 of 9 passes on each model.** All five agents passed every attempt on `fix-git` and `prove-plus-comm`. Only `raman-fitting` separated the scores. That task accounted for 97.8% of this build's estimated cost with DeepSeek and 95.2% with Muse.
+**Commit `cf73129` tied OpenCode and Pikachu with 7 of 9 passes on each model.** All five agents passed every attempt on `fix-git` and `prove-plus-comm`. Only `raman-fitting` separated the scores. [Excluding the pair with an fx web call](#native-web-tool-audit) changes the DeepSeek ranking. That task accounted for 97.8% of this build's estimated cost with DeepSeek and 95.2% with Muse.
 
 Pikachu had the lowest median execution time with DeepSeek and fx with Muse. OpenCode and Pi had the lowest estimated cost per success, respectively. We checked all 90 verdicts against the verifier reward files. Pi and Pikachu each timed out once with Muse and received failing verdicts.
 
@@ -8,9 +8,28 @@ We tested [commit cf73129](https://github.com/galfrevn/typ0/commit/cf73129955b5a
 
 We used the three tasks in the earlier short comparison, selected by a five-minute expert estimate. Each task ran three times per agent and model. These are three distinct problems. Repeated attempts are correlated and cannot establish a general ranking.
 
-Harbor 0.32.0 ran one Linux x86-64 container at a time per agent and model on an Apple M3 Pro. Both model groups ran concurrently. The runner launched all five agents together for each pass with high reasoning effort requested, native web tools disabled, shell networking available and task-defined timeouts. OpenRouter chose endpoints automatically. The provider, cache hits, load and exact interpretation of reasoning effort can vary. Other local tests ran during the comparison. [Commands](../README.md)
+Harbor 0.32.0 ran one Linux x86-64 container at a time per agent and model on an Apple M3 Pro. Both model groups ran concurrently. The runner launched all five agents together for each pass and requested high reasoning effort and restrictions on native web tools. Shell networking was available. Each task set its own time limit. OpenRouter chose endpoints automatically. The provider, cache hits, load and exact interpretation of reasoning effort can vary. Other local tests ran during the comparison. [Commands](../README.md)
 
 The verifier decides success. Missing verdicts count as failures. Times include failed attempts and exclude setup and verification. Common successes are task and pass pairs all five solved. Costs use one OpenRouter catalog rate per model for all agents, limited to pairs with usage available for all five. They include spending on failures. For OpenCode we add separately reported reasoning tokens to the output count. The estimates can differ from actual charges.
+
+## Native web tool audit
+
+We checked the available tool logs for all 450 original five-agent attempts. The fx adapter ran with full access. Its traces show four `web_fetch` calls. On DeepSeek, fx requested a Google search page. The tool omitted the response body. The three GLM requests to Hugging Face returned dataset information. No native web calls were recorded with Muse or with the other model in the earlier three-task comparison. Shell networking was available, and some logs ended at timeouts.
+
+| Model | Agent | Task | Pass | Calls |
+| --- | --- | --- | --- | ---: |
+| DeepSeek | fx | raman-fitting | 1 | 1 |
+| GLM | fx | count-dataset-tokens | 1, 2, 3 | 1 each |
+
+As a sensitivity check we removed each affected task and pass for all five agents. This also removes the only successful DeepSeek attempt on `raman-fitting` for build `cf73129`. The [earlier GLM report](README.md#glm-53-flashx) covers the other three pairs. The main tables retain all attempts.
+
+| DeepSeek without that pair | Passed | Median execution | Estimated USD / success |
+| --- | ---: | ---: | ---: |
+| Build `cf73129` | 6/8 | 13.8 s | $0.02808 |
+| Pi | 6/8 | 14.4 s | $0.00182 |
+| OpenCode | 7/8 | 23.5 s | $0.00794 |
+| Pikachu | 7/8 | 11.8 s | $0.01094 |
+| fx | 6/8 | 14.0 s | $0.02914 |
 
 ## DeepSeek V4.1 Flash 1214
 
