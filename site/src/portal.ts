@@ -22,7 +22,6 @@ vec3 well(vec2 q) {
   return vec3(1.45,.086,.04)*light+vec3(.82,.91,.57)*sq(sq(light));
 }
 
-uniform vec2 resolution;
 uniform vec3 camera;
 uniform float dive, blackout, posterAlpha, drift;
 
@@ -93,15 +92,44 @@ float stars(vec2 p,float size){
 
 vec4 droplet(vec2 art){
   vec2 center=vec2(237.,91.)+vec2(3.8*sin(drift*.95),5.8*sin(drift*1.51+.4))+tilt*52.;
-  vec2 q=turn(.095*sin(drift*1.29)+tilt.x)*(art-center);
-  if(abs(q.x)>16.4 || abs(q.y)>26.)return vec4(0.);
-  float width=q.y<0. ? 16.4 : (26.-q.y)*.54;
-  if(abs(q.x)>width)return vec4(0.);
-  vec4 drop=texture(poster,(q+vec2(237.,91.))/vec2(280.,152.));
-  if(q.y<0.)drop.a*=1.-smoothstep(16.,16.45,length(q+vec2(0.,9.)));
-  float glint=bell((q.x+8.+.15*q.y+2.*sin(drift*1.51))/3.5)*bell((q.y+4.)/11.);
-  drop.rgb+=vec3(.23,.21,.17)*glint;
-  return drop;
+  mat2 roll=turn(.11*sin(drift*1.29)+tilt.x);
+  vec2 q=(roll*(art-center)+vec2(0.,9.))/16.;
+  if(abs(q.x)>1.08 || q.y< -1.08 || q.y>2.22)return vec4(0.);
+
+  // A unit sphere and its tangent cone, pitched towards the camera.
+  const float h=2.18;
+  float pitch=.21*sin(drift*1.07)+tilt.y*2.6;
+  vec3 axis=vec3(0.,cos(pitch),sin(pitch));
+  float height=h*axis.y, slope=1./height;
+  float edge=q.y<slope ? length(q)-1. : abs(q.x)*sqrt(1.-slope*slope)+q.y*slope-1.;
+  float aa=.042/camera.z;
+  if(edge>aa)return vec4(0.);
+
+  // Solve the front intersection along Z and take the surface normal.
+  float z2=1.-dot(q,q), z=sqrt(max(0.,z2));
+  if(q.y*height+h*axis.z*z>1.){
+    vec2 uv=vec2(q.y*height-1.,h*axis.z)/sqrt(h*h-1.);
+    float a=1.-sq(uv.y);
+    z=(uv.x*uv.y+sqrt(max(0.,sq(uv.x)+a*z2)))/a;
+  }
+  vec3 p=vec3(q,z);
+  float along=dot(p,axis);
+  vec3 n=normalize(p-axis*max(0.,h*(h*along-1.)/(h*h-1.)));
+  n.xy=transpose(roll)*n.xy;
+  vec3 eye=normalize(vec3(-tilt*2.,1.));
+  vec3 r=reflect(-eye,n);
+  float facing=sat(dot(n,eye));
+  float key=bell((n.x+.48+tilt.x)*3.1)*bell((along-.48)*1.12);
+  float strip=bell((n.x+.54+tilt.x)*7.5)*bell((along-.4)*1.72);
+  float rim=bell((facing-.48)*8.)*(1.-smoothstep(-.62,.18,n.y));
+  float side=bell((facing-.38)*14.)*bell((along-.55)*.96);
+  vec3 ruby=vec3(.105,.006,.047)+vec3(.44,.012,.052)*sat(.45-n.x+.28*n.y);
+  ruby+=vec3(.92,.24,.15)*key+vec3(1.,.79,.52)*strip;
+  ruby+=vec3(1.1,.56,.4)*(rim+side*.85+shine(r,vec3(-.9,.4,.23),13.));
+  vec3 through=refract(-eye,n,.72);
+  float focus=bell((through.y-.29)*16.)*bell((through.x-.04)*5.);
+  ruby+=vec3(.94,.38,.22)*focus+vec3(.53,.044,.05)*sq(1.-facing);
+  return vec4(ruby,1.-smoothstep(-aa,aa,edge));
 }
 
 vec4 constellation(vec2 art,vec4 pc){
@@ -131,9 +159,7 @@ vec4 constellation(vec2 art,vec4 pc){
 
 // Ordered print screen shared by the cabinet, glass, stars and droplet.
 vec3 dither(vec3 color){
-  const int bayer[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);
-  ivec2 dotPos=ivec2(gl_FragCoord.xy/max(1.,floor(resolution.x/465.)))&3;
-  float threshold=(float(bayer[dotPos.x+4*dotPos.y])+.5)/16.;
+  float threshold=ordered();
   vec3 ink=floor(clamp(color,0.,1.)*6.+threshold)/6.;
   return mix(color,ink,.9*posterAlpha);
 }

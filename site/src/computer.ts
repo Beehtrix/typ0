@@ -2,7 +2,7 @@
 export const computer = `#version 300 es
 precision highp float;
 out vec4 pixel;
-uniform vec2 tilt;
+uniform vec2 tilt, resolution;
 uniform sampler2D poster;
 uniform float time, boot, press, intake, pulse, face, storm;
 vec3 well(vec2 q);
@@ -178,6 +178,22 @@ vec4 enamel(vec2 p) {
   return texture(poster,p/size);
 }
 
+float ordered(){
+  const int bayer[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);
+  float scale=max(1.,floor(resolution.x/400.));
+  ivec2 dotPos=ivec2(gl_FragCoord.xy/scale)&3;
+  return (float(bayer[dotPos.x+4*dotPos.y])+.5)/16.;
+}
+
+// Print the phosphor in three inks, including the dark areas of the glass.
+vec3 phosphor(vec3 c){
+  float threshold=ordered();
+  float light=dot(c,vec3(.39,.46,.15));
+  vec3 ink=mix(vec3(.028,.004,.026),vec3(.54,.06,.12),step(threshold,light*2.85+.045));
+  ink=mix(ink,vec3(1.,.95,.8),step(threshold,(light-.35)*1.48));
+  return mix(c,ink,.82-.54*smoothstep(.65,.94,light));
+}
+
 vec4 renderComputer(vec2 art){
   vec2 uv=(art-vec2(138.,82.))/54.;
   if(abs(uv.x)>1.5 || abs(uv.y)>1.34)return vec4(0.);
@@ -218,6 +234,7 @@ vec4 renderComputer(vec2 art){
       vec3 lit=printInk(shade(point,dir,m),point,m);
       col=mix(col,lit,live);
     }
+    if(m==1.)col=mix(phosphor(col),col,face);
     return vec4(col,alpha);
   }
   return vec4(0.);
