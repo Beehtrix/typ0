@@ -13,7 +13,7 @@ The standard CLI stays a single executable. All the entry points below are optio
 | Embed the TUI and supply virtual files, shell and transport | [WebAssembly and JavaScript host](../site/embed/) |
 | Install in CI | [GitHub composite action](setup/) |
 | Prepare an image or local Dev Container Feature | [Container builds](container/) |
-| Prepare offline packages | [npm, Python wheels, Debian, Homebrew, Arch and Nix](distribution/) |
+| Prepare offline packages | [npm, Python wheels, Debian, Arch and Nix](distribution/) |
 
 ## Choose a smaller executable
 

@@ -1,6 +1,6 @@
 # Package a release
 
-`build.py` makes the npm packages, Python wheels, Debian archives and the recipes for Homebrew, Arch and Nix from the files of a release. It runs offline, never starts the programs, and never contacts a registry. Use Python 3.9+ from a trusted checkout of the same release tag, in the main folder of the repository.
+`build.py` makes the npm packages, Python wheels, Debian archives and the recipes for Arch and Nix from the files of a release. It runs offline, never starts the programs, and never contacts a registry. Use Python 3.9+ from a trusted checkout of the same release tag, in the main folder of the repository.
 
 ```sh
 version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' src/main.blood)
@@ -50,11 +50,10 @@ The platform tags say what the program needs, and `packages.yml` tries each of t
 
 After a change of the toolchain or its build machine, check the glibc version again: `readelf -V build/typ0-raw` lists it. The program loads the system's libcurl 4 when it needs the network. No tag can say that, so the pages of the packages do.
 
-## Homebrew, Arch and Nix
+## Arch and Nix
 
-The [formula](https://docs.brew.sh/Formula-Cookbook), the [PKGBUILD](https://man.archlinux.org/man/PKGBUILD.5.en) and the [Nix flake](https://nix.dev/concepts/flakes.html) download the release files and hold their SHA-256.
+The [PKGBUILD](https://man.archlinux.org/man/PKGBUILD.5.en) and the [Nix flake](https://nix.dev/concepts/flakes.html) download the release files and hold their SHA-256.
 
-- `typ0.rb` goes into `Formula/` of the tap `galfrevn/homebrew-tap`. From then on, a workflow there writes the version and checksums of each new release into it. Copy the file again when its other lines change.
 - `PKGBUILD` and `SRCINFO` are the AUR package `typ0-bin`. The second one is named `.SRCINFO` there.
 - **NixOS requires extra setup.** The packed Linux executable starts a program that expects the glibc interpreter at its standard Linux path and loads libcurl dynamically. The flake preserves that executable unchanged. On a host where you manage the system configuration, the following [nix-ld module](https://github.com/NixOS/nixpkgs/blob/master/nixos/modules/programs/nix-ld.nix) settings supply both. Merge the library into any existing list. These settings affect the whole host.
 

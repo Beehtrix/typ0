@@ -167,38 +167,6 @@ Description: Terminal coding agent
 
 
 def recipes(folder, hashes):
-    (folder / f"{name}.rb").write_text(f'''class {name.capitalize()} < Formula
-  desc "{about}"
-  homepage "{site}"
-  url "{url}macos-arm64", using: :nounzip
-  sha256 "{hashes['macos-arm64']}"
-  license "Apache-2.0"
-
-  on_macos do
-    depends_on arch: :arm64
-    depends_on macos: :sequoia
-  end
-
-  on_linux do
-    on_arm do
-      url "{url}linux-arm64", using: :nounzip
-      sha256 "{hashes['linux-arm64']}"
-    end
-    on_intel do
-      url "{url}linux-x86_64", using: :nounzip
-      sha256 "{hashes['linux-x86_64']}"
-    end
-  end
-
-  def install
-    bin.install Dir["{name}-*"].fetch(0) => "{name}"
-  end
-
-  test do
-    assert_equal "{name} #{{version}}", shell_output("#{{bin}}/{name} --version").strip
-  end
-end
-''')
     raw = f"https://raw.githubusercontent.com/galfrevn/{name}/v{version}"
     own = {text: hashlib.sha256(data).hexdigest() for text, data in (("LICENSE", license_text), ("THIRD_PARTY.md", notices))}
     (folder / "PKGBUILD").write_text(f'''# Maintainer: galfrevn <work at galfrevn dot com>
