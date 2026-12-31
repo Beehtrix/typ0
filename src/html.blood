@@ -2,6 +2,7 @@
 namespace app.html
 
 const TRUNC_NOTE: str = "\n[truncated]"
+// First size of the text buffer; the whole page is parsed.
 const PARSE_CAP: u64 = 65536
 // Named entities, each followed by its character.
 priv const ENTITIES: str = "amp&|lt<|gt>|quot\"|apos'|nbsp |copy©|reg®|trade™|hellip…|mdash—|ndash–|lsquo‘|rsquo’|ldquo“|rdquo”|bull•|middot·|times×|divide÷|laquo«|raquo»|euro€|pound£|yen¥|cent¢|deg°|plusmn±|sect§|para¶|frac12½|sup2²|check✓|cross✗"
@@ -28,16 +29,21 @@ pub fn framed(from: str, text: str) -> str {
 }
 
 pub fn to_text(page: [u8], max: u64) -> str {
+    to_text_cut(page, max, false)
+}
+
+/// Text for the model, cut at `max`. `cut` says that the page itself was cut
+/// before it got here, so the text ends with the cut note even when it is short.
+pub fn to_text_cut(page: [u8], max: u64, cut: bool) -> str {
     if !looks_like_html(page) {
-        return cut_plain(page, max)
+        return cut_plain(page, max, cut)
     }
-    let cap = std.num.min(page.len(), PARSE_CAP)
     let p = Parser {
-        out: std.bytes.Bytes.with_capacity(cap),
+        out: std.bytes.Bytes.with_capacity(std.num.min(page.len(), PARSE_CAP)),
         href: std.bytes.Bytes.new(),
         title: std.bytes.Bytes.new(),
     }
-    run(mut p, page[0..cap])
+    run(mut p, page)
     while p.out.len() > 0 {
         let b = p.out.byte(p.out.len() - 1)
         if b == '\n' || b == ' ' || b == '\r' || b == '\t' {
@@ -55,6 +61,8 @@ pub fn to_text(page: [u8], max: u64) -> str {
             p.out.truncate(target)
             p.out.push_str(TRUNC_NOTE)
         }
+    } else if cut {
+        p.out.push_str(TRUNC_NOTE)
     }
     p.out.into_str_lossy()
 }
@@ -75,9 +83,15 @@ priv fn looks_like_html(page: [u8]) -> bool {
     is_letter || c == '!' || c == '/'
 }
 
-priv fn cut_plain(page: [u8], max: u64) -> str {
+priv fn cut_plain(page: [u8], max: u64, cut: bool) -> str {
     if page.len() <= max {
-        return std.text.from_utf8_lossy(page)
+        if !cut {
+            return std.text.from_utf8_lossy(page)
+        }
+        let b = std.bytes.Bytes.with_capacity(page.len() + TRUNC_NOTE.len())
+        b.push_bytes(page)
+        b.push_str(TRUNC_NOTE)
+        return b.into_str_lossy()
     }
     let note_len = TRUNC_NOTE.len()
     if max <= note_len {

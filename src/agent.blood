@@ -2892,7 +2892,8 @@ priv fn agent_poll_fetches(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C,
         } else if eof && j.search {
             app.websearch.result(j.args, status, j.body.view_of())
         } else if eof && status == 200 {
-            let text = app.html.framed(j.at, app.html.to_text(j.body, FETCH_TEXT_MAX))
+            let cut = j.body.len() >= FETCH_RAW_MAX
+            let text = app.html.framed(j.at, app.html.to_text_cut(j.body, FETCH_TEXT_MAX, cut))
             app.types.ToolResult { ok: true, output: text, act: .Fetch, label: std.text.concat("Fetched ", j.host) }
         } else {
             let what = if j.search { "Search failed" } else { "Fetch failed" }
