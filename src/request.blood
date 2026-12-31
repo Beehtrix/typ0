@@ -39,10 +39,15 @@ pub fn body(mut out: std.bytes.Bytes, msgs: [app.types.Msg], o: Options) needs {
         return
     }
     let marks: bool = wants_marks(o)
-    // What came last from outside: the provider's cache should reach up to there.
+    let back = back_as(o)
+    // Mark the last message from outside for the provider's cache.
     let last = msgs.len()
-    for i in 0..msgs.len() {
-        if msgs[i].role is .User | .Tool { last = i }
+    if marks {
+        let i = last
+        while i > 0 {
+            i -= 1
+            if msgs[i].role is .User | .Tool { last = i; break }
+        }
     }
     out.clear()
     out.reserve(cap_body(msgs, o))
@@ -53,7 +58,7 @@ pub fn body(mut out: std.bytes.Bytes, msgs: [app.types.Msg], o: Options) needs {
         if i > 0 {
             out.push_byte(',')
         }
-        write_msg(mut out, msgs[i], marks, i == last, back_as(o), o.eyes)
+        write_msg(mut out, msgs[i], marks, i == last, back, o.eyes)
     }
     out.push_str("],\"stream\":true")
     if o.dialect != .Bare && o.dialect != .Mistral { out.push_str(",\"stream_options\":{\"include_usage\":true}") }
@@ -140,7 +145,7 @@ priv fn write_msg(mut out: std.bytes.Bytes, m: app.types.Msg, marks: bool, mark_
     })
     if m.role != .Assistant {
         if m.role == .Tool {
-            app.json.quote(mut out, id_for(m.call_id, marks))
+            id_for(mut out, m.call_id, marks)
             out.push_str(",\"content\":")
         }
         write_content(mut out, m, marks, marks && (mark_last || m.role == .System), eyes)
@@ -162,13 +167,14 @@ priv fn write_msg(mut out: std.bytes.Bytes, m: app.types.Msg, marks: bool, mark_
     }
     if !m.calls.is_empty() {
         out.push_str(",\"tool_calls\":[")
-        let seals = if back == IN_CALLS { "[${m.sealed}]" } else { "" }
+        let seals = if back == IN_CALLS && !m.sealed.is_empty() { "[${m.sealed}]" } else { "" }
         let sealed = app.json.array_items(seals, 0, seals.len()) ?? []
         for j in 0..m.calls.len() {
             if j > 0 {
                 out.push_byte(',')
             }
-            write_call(mut out, m.calls[j], marks, if j < sealed.len() { ",${seals[sealed[j].0 + 1..sealed[j].1 - 1]}" } else { "" })
+            let more: view str = if j < sealed.len() { seals[sealed[j].0..sealed[j].1] } else { "" }
+            write_call(mut out, m.calls[j], marks, more)
         }
         out.push_byte(']')
     }
@@ -176,19 +182,27 @@ priv fn write_msg(mut out: std.bytes.Bytes, m: app.types.Msg, marks: bool, mark_
 }
 
 /// Claude refuses ids like "functions.bash:0", which other models give.
-priv fn id_for(id: str, strict: bool) -> str { if strict { app.repair.plain_name(id) } else { id.clone() } }
+priv fn id_for(mut out: std.bytes.Bytes, id: str, strict: bool) {
+    if strict { app.json.quote(mut out, app.repair.plain_name(id)) } else { app.json.quote(mut out, id) }
+}
 
-/// `more` are fields that go with it, each after a comma.
+/// `more` is a validated JSON value. Only objects can supply extra fields.
 priv fn write_call(mut out: std.bytes.Bytes, c: app.types.ToolCall, strict: bool, more: str) {
     out.push_str("{\"id\":")
-    app.json.quote(mut out, id_for(c.id, strict))
+    id_for(mut out, c.id, strict)
     out.push_str(",\"type\":\"function\",\"function\":{\"name\":")
     // A model can make up any name, and a server would refuse the whole conversation for it.
     app.json.quote(mut out, app.repair.plain_name(c.name))
     out.push_str(",\"arguments\":")
     app.json.quote(mut out, if app.json.is_object(c.args) { c.args } else { "{}" })
     out.push_byte('}')
-    out.push_str(more)
+    if more.len() > 2 && more.starts_with("{") {
+        let fields: view str = more[1..more.len() - 1]
+        if !std.text.trim_view(fields).is_empty() {
+            out.push_byte(',')
+            out.push_str(fields)
+        }
+    }
     out.push_byte('}')
 }
 
