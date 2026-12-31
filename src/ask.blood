@@ -19,7 +19,7 @@ priv const LONG_TASK: u64 = 1000
 priv const HUGE_TASK: u64 = 12_000
 priv const REVIEW: str = "This is an automatic check before the end, not a user message."
 priv const PARTING: str = " Your background jobs still run, and they end now, with your answer. If one must keep running for the user, stop it and restart it with detach:true."
-priv const VERIFY: str = " Compare the result with the task and its rules. Verify only what lacks evidence, batching checks. Fix discrepancies and remove test artifacts."
+priv const VERIFY: str = " Match each requirement to the evidence so far. If all are covered and no test artifacts remain, reply OK now. Otherwise check only gaps in one batch, correct errors and clean up."
 
 /// One run: the agent counts per turn, and a schema may take several.
 priv struct Run {
