@@ -26,14 +26,19 @@ Use an empty output folder. Each pass starts all five harnesses and waits for al
 - The tasks set the time limits. Installation has its own timeout. No agent has a separate per-task dollar cap.
 - [The 21 tasks](tasks.txt) have expert estimates of at most 30 minutes, execution limits of at most 20 minutes and a 2 GB memory limit. The selection excludes two challenges involving a script filter bypass and extracting a flag from a vulnerable program. Apple silicon emulates x86-64, so compare runs on the same machine.
 
-The second model check uses the three tasks with five-minute expert estimates. Run it under the same conditions for every harness.
+The short comparison uses the three tasks with five-minute expert estimates. Run it under the same conditions for every harness. Keep one output directory per model.
 
 ```sh
 printf '%s\n' fix-git prove-plus-comm raman-fitting > build/short.txt
-MODEL=mistralai/mistral-5-flash JOBS=1 BUDGET_USD=5 \
-    tools/terminal-bench/compare.py build/short-jobs 3 build/short.txt \
+MODEL=deepseek/deepseek-v4.1-flash-1214 ROUTING=auto JOBS=1 BUDGET_USD=10 \
+    tools/terminal-bench/compare.py build/deepseek-jobs 3 build/short.txt \
+    self=dist pi@1.12.0 opencode-v2@2.7.0 fx@0.0.21 pikachu
+MODEL=meta/muse-glimmer-1.5 ROUTING=auto JOBS=1 BUDGET_USD=10 \
+    tools/terminal-bench/compare.py build/muse-jobs 3 build/short.txt \
     self=dist pi@1.12.0 opencode-v2@2.7.0 fx@0.0.21 pikachu
 ```
+
+By default the runner requires one provider. With `ROUTING=auto`, OpenRouter can route each request to a different endpoint. The runner records the candidate providers at launch. For models with multiple providers the report applies the model catalog prices to every harness. Actual invoices and latency depend on routing. Interpret the comparison as an end-to-end measurement with that routing policy.
 
 ## Reading the numbers
 

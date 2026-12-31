@@ -4,7 +4,8 @@
 usage: OPENROUTER_API_KEY=... BUDGET_USD=... compare.py OUT PASSES TASKS HARNESS...
 TASKS is a file with one name per line. HARNESS is NAME[@VERSION], with NAME one of pi, opencode-v2, fx, pikachu, or self=FOLDER with the
 folder of the Linux build. MODEL and EFFORT are z-ai/glm-5.3-flashx and high unless set: only one provider serves that model, so nobody gets a
-better one. PIKACHU_BINARY is Pikachu's Linux build. After the last pass, report.py OUT."""
+better one. Set ROUTING=auto to allow OpenRouter to choose from multiple providers. PIKACHU_BINARY is Pikachu's Linux build.
+After the last pass, report.py OUT."""
 
 import json
 import os
@@ -60,10 +61,20 @@ if out.exists() and any(out.iterdir()):
     sys.exit("Choose an empty output folder to keep different runs separate")
 out.mkdir(parents=True, exist_ok=True, mode=0o700)
 endpoints = ask(f"models/{model}/endpoints")["endpoints"]
-if len({e["provider_name"] for e in endpoints}) != 1:
-    sys.exit(f"{model} has more than one provider: the harnesses would not get the same")
+providers = sorted({e["provider_name"] for e in endpoints})
+if not providers:
+    sys.exit(f"No providers for {model}")
+if len(providers) == 1:
+    provider, pricing = providers[0], endpoints[0]["pricing"]
+elif os.environ.get("ROUTING") == "auto":
+    # A common reference price for token comparisons. The actual route can change on every call.
+    provider = "OpenRouter auto"
+    pricing = next(m["pricing"] for m in ask("models") if m["id"] == model)
+else:
+    sys.exit(f"{model} has multiple providers. Set ROUTING=auto to allow variable routing.")
 before = ask("key")["usage"]
-about = {"passes": passes, "jobs": jobs, "model": model, "effort": effort, "provider": endpoints[0]["provider_name"], "pricing": endpoints[0]["pricing"], "tasks": names, "harnesses": sys.argv[4:], "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+about = {"passes": passes, "jobs": jobs, "model": model, "effort": effort, "provider": provider, "providers": providers,
+         "pricing": pricing, "tasks": names, "harnesses": sys.argv[4:], "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
 (out / "about.json").write_text(json.dumps(about, indent=1))
 running = []
 try:
