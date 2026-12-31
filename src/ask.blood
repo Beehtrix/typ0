@@ -165,11 +165,13 @@ priv fn Run.stop(mut x: Run, code: u8, move why: str) needs { app.sys.C, std.sys
     x.agent.cancel()
 }
 
+priv fn Run.at_cost(x: Run) -> bool { x.agent.max_cost > 0 && x.agent.used.cost >= x.agent.max_cost }
+
 /// Waits for something to happen and deals with it. False at the end.
 priv fn Run.step(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     let now = app.sys.C.now_ms()
     // Subagents spend while a step runs.
-    if x.args.max_cost > 0 && x.agent.phase == .Tools && x.agent.used.cost >= x.agent.max_cost {
+    if x.agent.phase == .Tools && x.at_cost() {
         x.stop(MAX_COST, "Stopped at the cost limit, ${app.activity.cost_text(x.used.cost.saturating_add(x.agent.used.cost))} spent")
     } else if now >= x.end_ms { x.stop(MAX_TIME, "Stopped after ${x.args.max_ms / 1000} seconds") }
     if x.code != 0 { return false }
@@ -236,7 +238,7 @@ priv fn Run.step(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env,
 
 /// Nobody is here to say what is missing, so the model looks once itself. True when it does.
 priv fn Run.review(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    if x.code != 0 || x.agent.max_steps <= x.agent.step { return false }
+    if x.code != 0 || x.agent.max_steps <= x.agent.step || x.at_cost() { return false }
     let task = x.args.prompt
     let running = !x.parted && x.agent.jobs_count() > 0
     let many = x.agent.step > 3
@@ -246,6 +248,14 @@ priv fn Run.review(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.En
         r.act == .Write || r.act == .Edit || (r.act == .Run && many)
     })
     if !running && !check { return false }
+    // Keep the answer if there is less than one average step left for an optional review.
+    if !running && x.agent.step > 0 {
+        if x.agent.max_cost > 0 && x.agent.max_cost.saturating_sub(x.agent.used.cost) < x.agent.used.cost / x.agent.step { return false }
+        if x.args.max_ms > 0 {
+            let now = app.sys.C.now_ms()
+            if x.end_ms.saturating_sub(now) < now.saturating_sub(x.agent.started_ms) / x.agent.step { return false }
+        }
+    }
     // A new turn clears the tool results, so send both reminders together.
     let ask = REVIEW.clone()
     if running {
@@ -273,7 +283,7 @@ priv fn Run.again(mut x: Run, move text: str) needs { app.sys.C, std.sys.Fs, std
     x.count_turn()
     x.text.clear()
     x.agent.max_steps -= x.agent.step
-    if x.args.max_cost > 0 { x.agent.max_cost = std.num.max(1u64, std.u64.saturating_sub(x.args.max_cost, x.used.cost)) }
+    x.agent.max_cost = x.args.max_cost.saturating_sub(x.used.cost)
     x.agent.submit(text)
 }
 
@@ -289,6 +299,11 @@ priv fn Run.repair(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.En
     if x.repairs == REPAIRS || x.agent.max_steps <= x.agent.step {
         x.code = NO_FIT
         x.error = "The answer does not fit the schema: $why"
+        return false
+    }
+    if x.at_cost() {
+        x.code = MAX_COST
+        x.error = "Cost limit reached before schema repair: $why"
         return false
     }
     x.repairs += 1

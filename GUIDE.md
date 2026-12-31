@@ -97,6 +97,8 @@ A server starts with the first change of a file that it knows, runs in the sandb
 ## Costs and context
 
 - `/cost` shows what the conversation has cost. `/cost 5` stops and asks at five dollars, in this and every later conversation of the interface, subagents and reviews included. `/cost off` ends that, and commands of the shell take `--max-cost`. Where a server does not say what a request costs, the price list of the Vercel AI Gateway is used.
+- `ask` checks `--max-cost` against reported or estimated spending. A request already in progress can take the total over the limit. Once the limit is reached, `ask` sends no extra request for an automatic review or schema repair.
+- When the remaining time or money would cover less than one average step of the current turn, `ask` skips its optional final review. This estimate leaves explicit `--check` commands and reminders about running jobs in place. The configured limits still apply.
 - `/context` shows what fills the context window.
 - `/compact the API design` makes a summary that keeps the API design in detail.
 
