@@ -14,25 +14,31 @@ const REPORT_LINES: u64 = 24
 
 /// The edits of a call: old_text and new_text, or a list of them in `edits`.
 pub fn parse(args: str) -> Result<Vec<Edit>, str> {
-    if !app.json.is_object(args) { return .Err("arguments must be a JSON object") }
-    if one(args) is .Some(e) { return .Ok([e]) }
     let bytes: [u8] = args
-    let out: Vec<Edit> = []
-    let list = ""
+    let batch: (u64, u64) = (0, 0)
+    let single = false
     let pos: u64 = 0
     loop {
-        let .Some(step) = app.json.next_field(bytes, pos) else { break }
+        let .Some(step) = app.json.next_field(bytes, pos) else { return .Err("arguments must be a JSON object") }
         let .Some(f) = step.0 else { break }
         pos = step.1
         if app.json.key_is(bytes, f.key_start, f.key_end, "edits") {
-            // Some models send the list as a string.
-            list = app.json.string_span(bytes, f.val_start, f.val_end) ?? args[f.val_start..f.val_end].clone()
+            batch = (f.val_start, f.val_end)
+        } else if app.json.key_is(bytes, f.key_start, f.key_end, "old_text") || app.json.key_is(bytes, f.key_start, f.key_end, "new_text") {
+            single = true
         }
     }
+    if single {
+        if batch.1 != 0 { return .Err("Do not mix edits with top-level old_text or new_text. Put every replacement in the edits list.") }
+        if one(args) is .Some(e) { return .Ok([e]) }
+    }
+    // Some models send the list as a string.
+    let list = app.json.string_span(bytes, batch.0, batch.1) ?? args[batch.0..batch.1].clone()
     if list.starts_with("[") && app.json.validate(list) is .Some(_) {
         return .Err("edits is a string with broken JSON in it, perhaps a quote that is not escaped. Send edits as a list, not as a string")
     }
     if list.starts_with("{") { list = "[$list]" }
+    let out: Vec<Edit> = []
     for item in app.json.items(list) {
         let .Some(e) = one(app.repair.meant(item.clone())) else { return .Err("edits[${out.len()}] needs the strings old_text and new_text") }
         out.push(e)
