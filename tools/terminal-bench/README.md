@@ -6,7 +6,10 @@ The [21-task DeepSeek and Muse comparison](results/nightly.md) covers 630 attemp
 
 ## Reproduce
 
-Install Docker and uv. Put the project’s Linux x86-64 build in `dist`. Set `PIKACHU_BINARY` to the Linux x86-64 executable from Pikachu 1.1.2. Export `OPENROUTER_API_KEY` with a provider spending limit. Keep the output folder private because Harbor saves full sessions and commands.
+Install Docker and uv. Put the project’s Linux x86-64 build in `dist`. Set `PIKACHU_BINARY` to the Linux x86-64 executable from Pikachu 1.1.2.
+
+> [!WARNING]
+> Agents can print environment variables inside the container. Tool output can reach the model and persist in session logs and databases. Use a dedicated, short-lived `OPENROUTER_API_KEY` with a small provider spending limit. Keep the output folder private, check exports for secrets and [delete the key](https://openrouter.ai/settings/keys) after the run. Avoid reusing a key from another project.
 
 ```sh
 export JOBS=3 BUDGET_USD=35
