@@ -20,6 +20,7 @@ priv struct Call {
     kind: u8
     result: u64 = u64.MAX
     ok: bool = false
+    next: u64 = 0
     pruned: bool = false
     path: str = ""
 }
@@ -160,13 +161,28 @@ pub fn payback(model: str) -> u64 { if model.contains("claude") || model.contain
 /// `cold`: the server has forgotten the conversation, so nothing is lost by a change in the middle.
 @overflow(wrap)
 pub fn run(mut msgs: Vec<app.types.Msg>, context: u64, cold: bool, payback: u64) -> u64 {
-    let full = context > 0 && app.compact.estimate(msgs) * 10 > context * 7
-    // Even removing every tool result may save too little to disturb the cache.
-    if !full {
-        let bytes: u64 = 0
-        for m in msgs { if m.role == .Tool { bytes += m.text.len() } }
-        if bytes * 10 / 36 <= (if cold { COLD_TOKENS } else { SHARE_TOKENS }) { return 0 }
+    if msgs.len() <= KEEP_STEPS + 1 { return 0 }
+    // Bound savings at every possible first cut before parsing calls and building markers.
+    let size: u64 = 0
+    let most: u64 = 0
+    let enough = false
+    let recent: u64 = 0
+    let i = msgs.len()
+    while i > 0 {
+        i -= 1
+        let m = msgs[i]
+        size += app.compact.msg_cost(m)
+        if m.role == .Assistant { recent += 1 }
+        if !enough && m.role == .Tool {
+            // A direct reply to a recent call is kept, even if it is very large.
+            if recent < KEEP_STEPS && i > 0 && msgs[i - 1].role == .Assistant &&
+                msgs[i - 1].calls.any({ c => c.id == m.call_id }) { continue }
+            most += m.text.len() * 10 / 36
+            enough = (cold && most > COLD_TOKENS) || (most > SHARE_TOKENS && most * 2 > size)
+        }
     }
+    let full = context > 0 && size * 10 > context * 7
+    if recent <= KEEP_STEPS || (!full && !enough) { return 0 }
     let calls: Vec<Call> = Vec.new<Call>()
     let steps: u64 = 0
     for i in 0..msgs.len() {
@@ -208,9 +224,22 @@ pub fn run(mut msgs: Vec<app.types.Msg>, context: u64, cold: bool, payback: u64)
     }
     let plan: Vec<Action> = Vec.new<Action>()
     let saved: u64 = 0
-    for order in 0..calls.len() {
+    // Later successes are indexed by exact arguments, writes by the path they replace.
+    let heads: Vec<u64> = []
+    for _ in 0..calls.len() { heads.push(0) }
+    let order = calls.len()
+    while order > 0 {
+        order -= 1
+        if calls[order].result == u64.MAX || calls[order].pruned { continue }
+        let cc = msgs[calls[order].msg].calls[calls[order].idx]
+        if calls[order].ok {
+            let kind = calls[order].kind
+            let key: view str = if kind == K_WRITE || kind == K_EDIT { calls[order].path } else { cc.args }
+            let bucket = std.hash.wyhash(key, 0) % heads.len()
+            calls[order].next = heads[bucket]
+            heads[bucket] = order + 1
+        }
         let c = calls[order]
-        if c.result == u64.MAX || c.pruned { continue }
         let age = steps - 1 - c.step
         if age < KEEP_STEPS { continue }
         let text = msgs[c.result].text
@@ -224,24 +253,23 @@ pub fn run(mut msgs: Vec<app.types.Msg>, context: u64, cold: bool, payback: u64)
         } else if c.kind == K_BASH && age > OLD_STEPS && text.len() > MIN_BYTES {
             action = 1
         } else {
-            let cc = msgs[c.msg].calls[c.idx]
-            for k in order + 1..calls.len() {
-                let d = calls[k]
-                if !d.ok || d.pruned { continue }
+            let at = c.next
+            while at != 0 {
+                let d = calls[at - 1]
                 let dc = msgs[d.msg].calls[d.idx]
-                if dc.name == cc.name && dc.args == cc.args {
-                    action = 1
-                    break
-                }
-                if c.kind == K_READ && c.path.len() > 0 && d.path == c.path &&
-                    (d.kind == K_WRITE || d.kind == K_EDIT) {
-                    action = 1
-                    break
+                if dc.name == cc.name && dc.args == cc.args { action = 1; break }
+                at = d.next
+            }
+            if action == 0 && c.kind == K_READ && !c.path.is_empty() {
+                at = heads[std.hash.wyhash(c.path, 0) % heads.len()]
+                while at != 0 {
+                    let d = calls[at - 1]
+                    if (d.kind == K_WRITE || d.kind == K_EDIT) && d.path == c.path { action = 1; break }
+                    at = d.next
                 }
             }
         }
         if action == 1 {
-            let cc = msgs[c.msg].calls[c.idx]
             let row = marker(c.kind, cc.name, cc.args, text)
             saved += add_action(mut plan, c.result, text.len(), move row)
         } else if action == 2 {
