@@ -2,7 +2,7 @@
 
 Compare five coding agents in Linux x86-64 containers using [Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1) and [Harbor](https://docs.harborframework.com). This is a subset of the suite.
 
-The [December 2026 results](results/) include all 360 attempts and a separate 63-attempt comparison of the release with a later build. Each CSV lists task checksums and recorded token counts. Raw sessions stay private.
+The [DeepSeek and Muse comparison](results/models.md) covers 90 attempts across five agents and 18 follow-up attempts with a later build. The [earlier results](results/) cover 360 attempts and a separate 63-attempt comparison. Each CSV lists task checksums and recorded token counts. Raw sessions stay private.
 
 ## Reproduce
 

@@ -1,5 +1,7 @@
 # Coding agent measurements
 
+See the [DeepSeek V4.1 Flash 1214 and Muse Glimmer 1.5 comparison](models.md) for the two newer builds. The tables below cover the release and a separate GLM follow-up.
+
 Recorded on an Apple M3 Pro running macOS 26.3.1. Updated 2026-12-30T22:04-03:00.
 
 **typ0 v0.2.9 had the lowest median execution time among five agents on both Terminal-Bench subsets.** On GLM it passed 54 of 63 attempts, one fewer than Pi and OpenCode. On Mistral it passed 6 of 9, two fewer than Pi. Pikachu had the lowest estimated cost per success on GLM and OpenCode on Mistral, comparing only attempts metered for all five.

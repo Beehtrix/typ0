@@ -122,12 +122,14 @@ Time and memory are medians of 11 shuffled launches per agent on an Apple M3 Pro
 
 [Explore the charts](https://typ0.sh/#bench) · [Reproduce the comparison](site/README.md#benchmarks) · [Raw data](site/bench/compare.json)
 
-We also ran five agents on [two Terminal-Bench 2.1 subsets](tools/terminal-bench/results/). Across three passes, v0.2.9 had the lowest median execution time with both models. Setup and verification time are excluded. Failures count toward the median.
+We also ran five agents on [three Terminal-Bench 2.1 tasks](tools/terminal-bench/results/models.md) with three attempts per task. Build `cf73129` tied OpenCode and Pikachu for the most passes with each model. Only one task separated the scores.
 
-| Model | Tasks | Passed | Median execution | Most passes |
-| --- | ---: | ---: | ---: | --- |
-| GLM 5.3 FlashX | 21 | 54/63 | 46.9 s | Pi and OpenCode, 55/63 |
-| Mistral 5 Flash | 3 | 6/9 | 23.3 s | Pi, 8/9 |
+| Model | Passed | Median execution | Fastest median | Lowest estimated cost per success |
+| --- | ---: | ---: | --- | --- |
+| DeepSeek V4.1 Flash 1214 | 7/9 | 16.4 s | Pikachu, 11.8 s | OpenCode, $0.01012 |
+| Muse Glimmer 1.5 | 7/9 | 27.5 s | fx, 18.2 s | Pi, $0.07171 |
+
+OpenRouter chose providers automatically. Medians include failed attempts and exclude setup and verification. In a [separate run with shorter tool descriptions](tools/terminal-bench/results/models.md#separate-follow-up-on-tool-descriptions), `f320860` passed 6/9 with DeepSeek (12.3 s median) and 6/9 with Muse (23.0 s). We restored the original descriptions. [Earlier results including 21 GLM tasks](tools/terminal-bench/results/)
 
 ## Build from source
 
