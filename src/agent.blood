@@ -776,7 +776,7 @@ pub fn Agent.jobs_stop(mut a: Agent, id: u64) -> bool needs { app.sys.C, std.sys
 
 /// Ends its jobs, its agents and its MCP servers.
 pub fn Agent.stop_all(mut a: Agent) needs { app.sys.C, std.sys.Fs, std.sys.Env } {
-    if a.pool != 0 { let _ = std.hot.with_box_mut<app.subagent.Pool, bool>(a.pool) { p => { app.subagent.Pool.cancel(mut p); true } } }
+    if a.pool != 0 && std.hot.try_box_into_inner<app.subagent.Pool>(std.mem.take(mut a.pool)) is .Some(p) { p.cancel() }
     a.tasks_open = false
     for h in mut a.lsp { h.stop() }
     a.lsp.clear()
@@ -1098,10 +1098,11 @@ priv fn agent_open_net(mut a: Agent, job: Job) -> str needs { app.sys.C, std.sys
         let barred = app.policy.barred(a.policy)
         if !a.msgs.is_empty() && !a.msgs[0].text.contains("\n# Skills\n") { barred.push("skill") }
         // Nobody is here to answer, and the answer ends the session.
-        if a.single {
+        if a.single || a.helper {
             base = base.replace("They end with this session;", "They end with your answer;")
             barred.push("ask_user")
             barred.push("remember")
+            if a.helper { barred.push("task") }
         }
         if !barred.is_empty() { base = app.tools.without(base, barred) }
         let extra = if !a.hub.is_empty() && app.mcp.Hub.any(a.hub[0]) { app.mcp.schema(a.hub[0]) } else { "" }
@@ -1570,13 +1571,13 @@ priv fn agent_note_failure(mut a: Agent, call: app.types.ToolCall, mut r: app.ty
 
 /// Hashes `s`. The numbers in it that `known` has as well are all the same: a counter in a command, and what it prints of it.
 @overflow(wrap)
-priv fn agent_hash(seed: u64, s: str, known: str) -> u64 {
+priv fn agent_hash(seed: u64, s: str, known: str, all_numbers: bool) -> u64 {
     let h = seed
     let i: u64 = 0
     while i < s.len() {
         let from = i
         while i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
-        if i > from && known.contains(s[from..i]) {
+        if i > from && (all_numbers || known.contains(s[from..i])) {
             h = (h ^ 48) * 1099511628211
             continue
         }
@@ -1590,8 +1591,10 @@ priv fn agent_hash(seed: u64, s: str, known: str) -> u64 {
 priv fn agent_note_seen(mut a: Agent, call: app.types.ToolCall, r: app.types.ToolResult) {
     // The model looks at a picture again when it is no longer sent along, and at a job until it is done.
     if r.media.len() > 0 || call.name == "job" { a.fresh = true; return }
-    let known = if call.name == "bash" { call.args.clone() } else { "" }
-    let h = agent_hash(agent_hash(agent_hash(14695981039346656037, call.name, ""), call.args, known), r.output, if r.output.len() > 4096 { "" } else { known })
+    let bash = call.name == "bash"
+    let known: view str = if bash && r.output.len() <= 4096 { call.args } else { "" }
+    let key = agent_hash(14695981039346656037, call.name, "", false)
+    let h = agent_hash(agent_hash(key, call.args, "", bash), r.output, known, false)
     if a.seen_calls.contains(h) { return }
     a.fresh = true
     if a.seen_calls.len() >= SEEN_CALLS { let _ = a.seen_calls.remove(0) ?? 0 }
@@ -2478,6 +2481,12 @@ priv fn agent_poll_tools(mut a: Agent, mut out: Vec<Event>) needs { app.sys.C, s
         }
         if a.calls[pos].declined {
             let r = agent_declined_result(mut a, call)
+            agent_record_result(mut a, pos, mut r, mut out)
+            a.tool_cursor += 1
+            continue
+        }
+        if a.helper && (call.name == "ask_user" || call.name == "task" || call.name == "remember") {
+            let r = agent_failed(.Other, "Unavailable to subagents. Continue on your own or report what is missing.", "Not run")
             agent_record_result(mut a, pos, mut r, mut out)
             a.tool_cursor += 1
             continue

@@ -55,7 +55,7 @@ pub struct Pool {
 pub fn Pool.new() -> Pool { Pool {} }
 
 pub fn schema() -> str {
-    r#"{"type":"function","function":{"name":"task","description":"Run parallel subagents for large independent searches, reviews or changes in separate files. Give each all paths and context. To ask more of one, or correct it, send a prompt to its number.","parameters":{"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"prompt":{"type":"string"},"write":{"type":"boolean","description":"Allow file changes"},"agent":{"type":"integer","description":"Number of an earlier agent that goes on"}},"required":["prompt"]}},"model":{"type":"string"},"background":{"type":"boolean","description":"Return at once; the reports come later"}},"required":["tasks"]}}}"#
+    r#"{"type":"function","function":{"name":"task","description":"Run independent tasks in parallel. Give each a title and a prompt with paths and context. Set write:true for changes in separate files. To resume, use tasks:[{agent:1,prompt:...}].","parameters":{"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"prompt":{"type":"string"},"write":{"type":"boolean","description":"Allow file changes"},"agent":{"type":"integer","description":"Number of an earlier agent that goes on"}},"required":["prompt"]}},"model":{"type":"string"},"background":{"type":"boolean","description":"Return at once; the reports come later"}},"required":["tasks"]}}}"#
 }
 
 /// Starts the tasks of a call, which then waits for them, or with `back` does not. The file changes of the agents go to `log`, as changes of the
@@ -207,6 +207,7 @@ pub fn Pool.news(mut p: Pool) -> Vec<(str, str)> needs { app.sys.C, std.sys.Fs, 
     for i in 0..p.tasks.len() {
         if p.tasks[i].state != .Done || p.tasks[i].batch != 0 || p.tasks[i].told { continue }
         p.tasks[i].told = true
+        p.agents[i].stop_all()
         let t = p.tasks[i]
         let how = if t.ok { "has finished in ${app.activity.time_text(t.took_ms)}" } else { "did not finish: ${t.cut}" }
         out.push(("${name_of(t)} $how", "${name_of(t)} $how. Its report:\n${report(p, i)}\n${std.mem.take(mut p.agents[i].told)}"))
@@ -395,7 +396,7 @@ priv fn heading(t: Task) -> str { if t.id == 0 { t.title.clone() } else { "agent
 priv fn read_tasks(args: str, mut out: Vec<Task>) -> Option<str> {
     let span = app.json.find_field(args, "tasks") ?? (0u64, 0u64)
     let items = app.json.array_items(args, span.0, span.1) ?? []
-    if items.is_empty() { return .Some("task needs \"tasks\": a non-empty list of {title, prompt, write?}") }
+    if items.is_empty() { return .Some("task needs \"tasks\": a non-empty list of {title, prompt, write?} or {agent, prompt}") }
     for item in items {
         let one = args[item.0..item.1]
         if !one.starts_with("{") { return .Some("each task must be an object with title and prompt") }

@@ -238,7 +238,9 @@ priv fn Run.review(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.En
     let task = x.args.prompt
     let running = !x.parted && x.agent.jobs_count() > 0
     let many = x.agent.step > 3
-    let check = !x.reviewed && task.len() >= LONG_TASK && x.agent.results.any({ r =>
+    // A check may need a tool call and a final answer.
+    let difficult = task.len() >= LONG_TASK || (many && x.agent.meter.failed > 1)
+    let check = !x.reviewed && difficult && x.agent.max_steps - x.agent.step >= 2 && x.agent.results.any({ r =>
         r.act == .Write || r.act == .Edit || (r.act == .Run && many)
     })
     if !running && !check { return false }

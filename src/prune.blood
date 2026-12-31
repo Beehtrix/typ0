@@ -160,6 +160,13 @@ pub fn payback(model: str) -> u64 { if model.contains("claude") || model.contain
 /// `cold`: the server has forgotten the conversation, so nothing is lost by a change in the middle.
 @overflow(wrap)
 pub fn run(mut msgs: Vec<app.types.Msg>, context: u64, cold: bool, payback: u64) -> u64 {
+    let full = context > 0 && app.compact.estimate(msgs) * 10 > context * 7
+    // Even removing every tool result may save too little to disturb the cache.
+    if !full {
+        let bytes: u64 = 0
+        for m in msgs { if m.role == .Tool { bytes += m.text.len() } }
+        if bytes * 10 / 36 <= (if cold { COLD_TOKENS } else { SHARE_TOKENS }) { return 0 }
+    }
     let calls: Vec<Call> = Vec.new<Call>()
     let steps: u64 = 0
     for i in 0..msgs.len() {
@@ -251,7 +258,6 @@ pub fn run(mut msgs: Vec<app.types.Msg>, context: u64, cold: bool, payback: u64)
     for i in first..msgs.len() { behind += app.compact.msg_cost(msgs[i]) }
     // A task that has taken many steps takes about as many more.
     let pays = saved > SHARE_TOKENS && saved * 2 > behind && saved * steps > behind.saturating_sub(saved) * payback
-    let full = context > 0 && app.compact.estimate(msgs) * 10 > context * 7
     if !(pays || full || (cold && saved > COLD_TOKENS)) { return 0 }
     for act in move plan {
         msgs[act.msg].text = act.value

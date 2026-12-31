@@ -63,7 +63,7 @@ priv fn stated_ms(cmd: str) -> u64 {
         loop {
             let from = cmd.find_from(word, at) ?? break
             at = from + word.len()
-            if from > 0 && !" \n;&|(".contains(cmd[from - 1..from]) { continue }
+            if from > 0 && !one_of(b" \n;&|(", cmd.byte(from - 1)) { continue }
             // Options come first, some with a value: timeout -k 5 600
             let i = at
             while i < cmd.len() && cmd.byte(i) == '-' {
@@ -315,11 +315,12 @@ pub fn finish(move o: Output, command: str, code: i32, why: str) -> app.types.To
 /// Cuts the middle out of a long result. The whole text goes to a file that `read` and `grep` can open.
 @overflow(wrap)
 pub fn shorten(mut r: app.types.ToolResult, command: str, session: str, name: str) needs { std.sys.Fs, std.sys.Env } {
+    let n = r.output.len()
+    if n <= HEADS[0] + TAILS[0] { return }
     // More of files and diffs, which the model asked to see, than of a build log.
     let kind: u64 = if r.act == .Fetch { 2 } else if read_only(command) { 1 } else { 0 }
     let head = HEADS[kind]
     let tail = TAILS[kind]
-    let n = r.output.len()
     if n <= head + tail { return }
     let clipped: Option<str> = if kind == 0 { clip_lines(r.output, LINE_MAX) } else { .None }
     let path = app.spill.save(session, name, r.output)
