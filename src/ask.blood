@@ -37,6 +37,7 @@ priv struct Run {
     repairs: u64 = 0
     reviewed: bool = false
     edited: bool = false
+    ran_after_edit: bool = false
     failed_command: u64 = 0
     /// It has heard that its jobs end with it.
     parted: bool = false
@@ -243,7 +244,8 @@ priv fn Run.review(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.En
     let running = !x.parted && x.agent.jobs_count() > 0
     let many = x.agent.step > 3
     // A check may need a tool call and a final answer.
-    let difficult = task.len() >= LONG_TASK || (many && x.agent.meter.failed > 1) || x.failed_command != 0
+    let clean = x.ran_after_edit && x.agent.meter.failed == 0 && !running && x.schema.is_empty()
+    let difficult = (task.len() >= LONG_TASK && !clean) || (many && x.agent.meter.failed > 1) || x.failed_command != 0
     let check = !x.reviewed && difficult && x.agent.max_steps - x.agent.step >= 2 && x.agent.results.any({ r =>
         r.act == .Write || r.act == .Edit || (r.act == .Run && many)
     })
@@ -333,6 +335,9 @@ priv fn Run.speak(mut x: Run, mut spoken: str) needs { app.sys.C, std.sys.Fs, st
 
 priv fn Run.tool_done(mut x: Run, r: app.types.ToolResult) needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     if r.ok && (r.act == .Edit || r.act == .Write) { x.edited = true }
+    // A final file listing or diff is not a run of the changed code.
+    x.ran_after_edit = r.act == .Run && r.ok && x.edited && x.args.prompt.len() >= LONG_TASK && x.args.check.is_empty() &&
+        r.label.starts_with("Ran ") && !r.command.is_empty() && !app.shell.read_only(r.command)
     // A successful diagnostic does not clear a different command's failure.
     if x.edited && x.args.check.is_empty() && r.act == .Run && !r.command.is_empty() {
         if !r.ok && r.label.starts_with("Exited ") {
