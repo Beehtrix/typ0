@@ -1,6 +1,6 @@
 # Coding agent measurements
 
-Recorded on an Apple M3 Pro running macOS 26.3.1. Updated 2026-12-30T21:58-03:00.
+Recorded on an Apple M3 Pro running macOS 26.3.1. Updated 2026-12-30T22:04-03:00.
 
 **typ0 v0.2.9 had the lowest median execution time among five agents on both Terminal-Bench subsets.** On GLM it passed 54 of 63 attempts, one fewer than Pi and OpenCode. On Mistral it passed 6 of 9, two fewer than Pi. Pikachu had the lowest estimated cost per success on GLM and OpenCode on Mistral, comparing only attempts metered for all five.
 
@@ -35,13 +35,15 @@ Each comparison includes only task and pass pairs recorded for all five agents. 
 
 315/315 attempts recorded. 63/63 matched attempts per agent. We ran 21 tasks in 3 passes with concurrency 3 per agent. [Trial data](glm.csv).
 
-| Agent | Passed | Unverified | Median execution | Median setup | All five verified |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| OpenCode | 55/63 (87.3%) | 1 | 56.7 s | 309.9 s | 54/61 (88.5%) |
-| Pi | 55/63 (87.3%) | 2 | 53.0 s | 109.7 s | 55/61 (90.2%) |
-| Pikachu | 54/63 (85.7%) | 2 | 61.0 s | 106.9 s | 54/61 (88.5%) |
-| typ0 | 54/63 (85.7%) | 2 | 46.9 s | 103.5 s | 54/61 (88.5%) |
-| fx | 52/63 (82.5%) | 2 | 84.6 s | 99.3 s | 52/61 (85.2%) |
+| Agent | Passed | Unverified | Median execution | Mean execution | Median setup | All five verified |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| OpenCode | 55/63 (87.3%) | 1 | 56.7 s | 132.9 s | 309.9 s | 54/61 (88.5%) |
+| Pi | 55/63 (87.3%) | 2 | 53.0 s | 122.0 s | 109.7 s | 55/61 (90.2%) |
+| Pikachu | 54/63 (85.7%) | 2 | 61.0 s | 128.8 s | 106.9 s | 54/61 (88.5%) |
+| typ0 | 54/63 (85.7%) | 2 | 46.9 s | 135.3 s | 103.5 s | 54/61 (88.5%) |
+| fx | 52/63 (82.5%) | 2 | 84.6 s | 175.3 s | 99.3 s | 52/61 (85.2%) |
+
+On the 61 attempts with a verdict for all five, Pi and v0.2.9 both passed 52 and both failed four. Of the five where the two disagreed, Pi passed three and v0.2.9 passed two. In the comparison between OpenCode and v0.2.9, each passed five that the other missed. Two attempts without a verdict for v0.2.9 count as failures in the full table. Pi had the lowest mean execution time.
 
 | Agent | Pass 1 | Pass 2 | Pass 3 | Median on common successes |
 | --- | ---: | ---: | ---: | ---: |
@@ -69,13 +71,15 @@ The timing column uses only the 40 attempts per agent that all five solved. Each
 
 45/45 attempts recorded. 9/9 matched attempts per agent. We ran 3 tasks in 3 passes with concurrency 1 per agent. [Trial data](mistral.csv).
 
-| Agent | Passed | Unverified | Median execution | Median setup | All five verified |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Pi | 8/9 (88.9%) | 0 | 56.6 s | 102.1 s | 8/9 (88.9%) |
-| Pikachu | 7/9 (77.8%) | 0 | 32.5 s | 76.6 s | 7/9 (77.8%) |
-| fx | 7/9 (77.8%) | 0 | 54.9 s | 82.2 s | 7/9 (77.8%) |
-| OpenCode | 6/9 (66.7%) | 0 | 44.5 s | 435.5 s | 6/9 (66.7%) |
-| typ0 | 6/9 (66.7%) | 0 | 23.3 s | 86.7 s | 6/9 (66.7%) |
+| Agent | Passed | Unverified | Median execution | Mean execution | Median setup | All five verified |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pi | 8/9 (88.9%) | 0 | 56.6 s | 199.5 s | 102.1 s | 8/9 (88.9%) |
+| Pikachu | 7/9 (77.8%) | 0 | 32.5 s | 150.0 s | 76.6 s | 7/9 (77.8%) |
+| fx | 7/9 (77.8%) | 0 | 54.9 s | 231.5 s | 82.2 s | 7/9 (77.8%) |
+| OpenCode | 6/9 (66.7%) | 0 | 44.5 s | 163.2 s | 435.5 s | 6/9 (66.7%) |
+| typ0 | 6/9 (66.7%) | 0 | 23.3 s | 272.7 s | 86.7 s | 6/9 (66.7%) |
+
+All five agents passed each attempt on two of the three tasks. The entire difference in pass rates came from the remaining task, `raman-fitting`. Pi passed twice and v0.2.9 failed three times, including two 900-second timeouts. Those three failures account for 95% of the release's execution time on this subset. Pikachu had the lowest mean execution time.
 
 | Agent | Pass 1 | Pass 2 | Pass 3 | Median on common successes |
 | --- | ---: | ---: | ---: | ---: |
