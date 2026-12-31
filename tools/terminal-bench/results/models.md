@@ -88,3 +88,18 @@ Each model had three additional one-pass jobs that started about six minutes apa
 Harbor recorded all 18 verifier results. In two of the nine Muse attempts, the agent reached the time limit without final token counts. One of these attempts passed verification and the other failed. Both count toward the score and elapsed times. We omit the Muse cost totals for the later build because usage is incomplete.
 
 In [3f4b4fb](https://github.com/galfrevn/typ0/commit/3f4b4fb85518c7799b098824ade70fb53e1959f3) we restored the tool descriptions from `cf73129`. The shorter wording had one fewer pass per model. DeepSeek lost a pass on `raman-fitting` and Muse lost one on `prove-plus-comm` when a proof failed to compile. The shorter version also timed out twice with Muse, compared with no timeouts for the original build. Three tasks and automatic provider routing leave too much uncertainty to attribute those differences to the wording.
+
+## Native macOS startup after the comparison
+
+We repeated the [startup measurement](../../../site/README.md#benchmarks) on the Apple M3 Pro with no Docker containers running. The five other executables match the [earlier binary hashes](../../../site/bench/compare.json). The local macOS build at [3f4b4fb](https://github.com/galfrevn/typ0/commit/3f4b4fb85518c7799b098824ade70fb53e1959f3) matched the macOS build at `cf73129` byte for byte. Both report 0.2.9. [Raw samples and SHA-256 digests](native-main.json).
+
+Each executable launched once to warm the cache, then 11 times in shuffled order with fresh profiles. We measured the median time to the first recognizable screen, including sign-in and setup, and median main-process RSS two seconds later. Disk size counts the native executable alone. No prompts were sent. Compare within this table because system load changed between measurements. An initial run with only the Pi executable reported version 0.0.0. We repeated all six measurements with the complete Pi archive, which reported 1.12.0. This table uses only the repeat.
+
+| Agent | Build | Bytes | First screen | RSS |
+| --- | --- | ---: | ---: | ---: |
+| typ0 | 3f4b4fb | 334,624 | 6.085 ms | 2.20 MB |
+| fx | 0.0.21 | 7,907,168 | 12.433 ms | 26.46 MB |
+| Pi | 1.12.0 | 103,905,122 | 219.393 ms | 117.51 MB |
+| OpenCode | 2.4.5 | 235,846,720 | 1,286.318 ms | 244.09 MB |
+| Codex | 0.174.0 | 279,061,520 | 88.693 ms | 79.63 MB |
+| Claude Code | 2.1.358 | 339,743,312 | 87.775 ms | 114.02 MB |
