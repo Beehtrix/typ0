@@ -18,7 +18,8 @@ priv fn scan_escape(bytes: [u8], from: u64) -> u64 {
         let quote = w ^ 0x2222222222222222
         let slash = w ^ 0x5c5c5c5c5c5c5c5c
         let low = (w - 0x2020202020202020) & ~w | (quote - 0x0101010101010101) & ~quote | (slash - 0x0101010101010101) & ~slash
-        if low & 0x8080808080808080 != 0 { break }
+        let hits = low & 0x8080808080808080
+        if hits != 0 { return i + std.u64.trailing_zeros(hits) / 8 }
         i += 8
     }
     while i < n {
@@ -41,7 +42,7 @@ pub fn quote(mut out: std.bytes.Bytes, s: str) {
         if esc > from { out.push_bytes(bytes[from..esc]) }
         if esc >= n { break }
         let c: u8 = bytes[esc]
-        let i = std.bytes.find_byte(MEANT, 0, 8, c)
+        let i = if c == '"' { 0u64 } else if c == '\\' { 1u64 } else { std.bytes.find_byte(MEANT, 0, 8, c) }
         if i < 8 {
             out.push_byte('\\')
             out.push_byte(LETTERS[i])
@@ -103,11 +104,12 @@ priv fn check_str(b: [u8], i: u64) -> u64 fails { JErr } {
     let n: u64 = b.len
     let j: u64 = i + 1
     while j < n {
+        j = scan_escape(b, j)
+        if j == n { break }
         let c: u8 = b[j]
         if c == '"' { return j + 1 }
         if c < 0x20 { fail report(j, 109) }
         j += 1
-        if c != '\\' { continue }
         if j >= n { fail report(j - 1, 107) }
         if b[j] == 'u' && hex4(b, j + 1) <= 0xffff {
             j += 5

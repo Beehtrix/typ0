@@ -36,6 +36,8 @@ priv struct Run {
     value: str = ""
     repairs: u64 = 0
     reviewed: bool = false
+    edited: bool = false
+    failed_command: u64 = 0
     /// It has heard that its jobs end with it.
     parted: bool = false
     /// The answer from before such a message, which an OK confirms.
@@ -239,7 +241,7 @@ priv fn Run.review(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.En
     let running = !x.parted && x.agent.jobs_count() > 0
     let many = x.agent.step > 3
     // A check may need a tool call and a final answer.
-    let difficult = task.len() >= LONG_TASK || (many && x.agent.meter.failed > 1)
+    let difficult = task.len() >= LONG_TASK || (many && x.agent.meter.failed > 1) || x.failed_command != 0
     let check = !x.reviewed && difficult && x.agent.max_steps - x.agent.step >= 2 && x.agent.results.any({ r =>
         r.act == .Write || r.act == .Edit || (r.act == .Run && many)
     })
@@ -254,6 +256,7 @@ priv fn Run.review(mut x: Run) -> bool needs { app.sys.C, std.sys.Fs, std.sys.En
         x.reviewed = true
         x.say(std.text.from_utf8_lossy(x.text.view_of()).trim_end())
         x.say("checking the work against the task")
+        if x.failed_command != 0 { ask.push(" A command failed after an edit. Check whether the failure matters before claiming success.") }
         ask.push(VERIFY)
     }
     ask.push(" Reply OK to keep your answer, or replace it in full.")
@@ -314,6 +317,15 @@ priv fn Run.speak(mut x: Run, mut spoken: str) needs { app.sys.C, std.sys.Fs, st
 }
 
 priv fn Run.tool_done(mut x: Run, r: app.types.ToolResult) needs { app.sys.C, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    if r.ok && (r.act == .Edit || r.act == .Write) { x.edited = true }
+    // A successful diagnostic does not clear a different command's failure.
+    if x.edited && x.args.check.is_empty() && r.act == .Run && !r.command.is_empty() {
+        if !r.ok && r.label.starts_with("Exited ") {
+            x.failed_command = std.hash.wyhash(r.command, 0) | 1
+        } else if x.failed_command != 0 && r.ok && r.label.starts_with("Ran ") && (std.hash.wyhash(r.command, 0) | 1) == x.failed_command {
+            x.failed_command = 0
+        }
+    }
     if x.args.stream {
         let out = app.record.open()
         app.record.text(mut out, "type", "tool_end")
